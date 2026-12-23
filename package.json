@@ -1,0 +1,16 @@
+{
+  "name": "pianoform",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Pianoforte a coda simulato nel browser: corde a guida d'onda, martelletto non lineare, tavola armonica misurata. Lettore MIDI/MusicXML, registrazione, spartito, export WAV.",
+  "scripts": {
+    "serve": "./serve.sh",
+    "test": "node --import ./test/register.mjs --test test/",
+    "icons": "node scripts/make-icons.mjs"
+  },
+  "license": "AGPL-3.0-or-later",
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}

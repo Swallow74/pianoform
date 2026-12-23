@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { parseMidi, writeMidi, autoPedal, finalize } from '../js/midi.js';
+
+const midiUrl = new URL('./bach-bwv772.mid', import.meta.url);
+
+test('Bach BWV 772: il MIDI produce un\'esecuzione coerente', () => {
+  const s = parseMidi(readFileSync(midiUrl));
+  assert.ok(s.notes.length > 300, `${s.notes.length} note`);
+  assert.ok(s.duration > 60, `durata ${s.duration}`);
+  for (const n of s.notes) {
+    assert.ok(n.k >= 21 && n.k <= 108, `nota fuori range: ${n.k}`);
+    assert.ok(n.v >= 1 && n.v <= 127);
+    assert.ok(n.end > n.start - 0.001);
+  }
+  for (let i = 1; i < s.notes.length; i++) assert.ok(s.notes[i - 1].start <= s.notes[i].start, 'note ordinate');
+  assert.ok(s.controls.every(c => [64, 66, 67].includes(c.cc)), 'solo pedali reali');
+  assert.ok(s.tracks.length >= 1);
+});
+
+test('il nome della sequenza (meta 0x03) diventa il titolo del brano', () => {
+  const trk = [0x00, 0xff, 0x03, 0x05, ...Buffer.from('Suite'), 0x00, 0x90, 60, 90, 0x60, 0x80, 60, 0, 0x00, 0xff, 0x2f, 0x00];
+  const file = [...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 0x60, ...Buffer.from('MTrk'), 0, 0, 0, trk.length, ...trk];
+  assert.equal(parseMidi(Buffer.from(file)).title, 'Suite');
+});
+
+test('meta eventi e running status non disallineano lo stream', () => {
+  const trk = [
+    0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20,             // tempo 500000 µs/quarter
+    0x00, 0xff, 0x03, 0x02, 0x48, 0x31,                   // nome traccia "H1"
+    0x00, 0x90, 60, 90,                                   // do4
+    0x81, 0x70, 64, 80,                                   // running status: mi4 dopo 240 tick (0.25 s)
+    0x81, 0x70, 60, 0,                                    // nota-on velocità 0 = off (altri 240 tick)
+    0x00, 0xb0, 64, 127,                                  // sustain
+    0x00, 0xff, 0x2f, 0x00,                               // fine traccia
+  ];
+  const head = [0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0];
+  const th = [0x4d, 0x54, 0x72, 0x6b, trk.length >> 24 & 255, trk.length >> 16 & 255, trk.length >> 8 & 255, trk.length & 255, ...trk];
+  const s = parseMidi(new Uint8Array([...head, ...th]).buffer);
+  assert.equal(s.notes.length, 2);
+  const a = s.notes.find(n => n.k === 60), b = s.notes.find(n => n.k === 64);
+  assert.ok(a && b);
+  assert.ok(Math.abs(b.start - 0.25) < 0.001, `mi4 a 0.25 s, ${b.start}`);   // 240 tick a 480 t/q, 500000 µs/q
+  assert.ok(Math.abs(a.end - 0.5) < 0.001);
+  assert.equal(s.controls.length, 1);
+  assert.equal(s.controls[0].cc, 64);
+});
+
+test('SysEx GM Reset e chunk sconosciuti non spostano il tempo', () => {
+  const trk = [0, 0xf0, 5, 0x7e, 0x7f, 9, 1, 0xf7, 0, 0x90, 60, 100, 0x83, 0x60, 0x80, 60, 64, 0, 0xff, 0x2f, 0];
+  const bytes = new Uint8Array([
+    0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0,   // MThd formato 0, 480 tick/quarto
+    0x58, 0x46, 0x49, 0x48, 0, 0, 0, 2, 1, 2,                      // chunk "XFIH" non standard
+    0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, trk.length, ...trk,
+  ]);
+  const s = parseMidi(bytes.buffer);
+  assert.equal(s.notes.length, 1);
+  assert.ok(Math.abs(s.notes[0].start) < 1e-6, `inizio ${s.notes[0].start}`);
+  assert.ok(Math.abs(s.notes[0].end - 0.5) < 1e-6, `fine ${s.notes[0].end}`);
+});
+
+test('writeMidi → parseMidi: round-trip', () => {
+  const evs = [
+    { t: 0, type: 'on', k: 60, v: 90 }, { t: 0.5, type: 'off', k: 60, v: 0 },
+    { t: 1, type: 'cc', cc: 64, v: 127 },
+    { t: 1.25, type: 'on', k: 64, v: 70 }, { t: 2, type: 'off', k: 64, v: 0 },
+  ];
+  const bytes = writeMidi(evs, { bpm: 120, name: 'Test' });
+  const s = parseMidi(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  assert.equal(s.notes.length, 2);
+  assert.ok(Math.abs(s.notes[0].start) < 1e-6);
+  assert.ok(Math.abs(s.notes[0].end - 0.5) < 0.01);
+  assert.ok(Math.abs(s.notes[1].start - 1.25) < 0.01);
+  assert.ok(Math.abs(s.notes[1].v - 70) < 1);
+  assert.equal(s.controls[0].cc, 64);
+  assert.ok(Math.abs(s.controls[0].t - 1) < 0.01);
+});
+
+test('autoPedal genera sustain quando manca', () => {
+  const evs = autoPedal([{ start: 0.2, end: 1 }, { start: 0.5, end: 1.5 }]);
+  assert.equal(evs[0].cc, 64);
+  assert.equal(evs[0].v, 127);
+  assert.ok(evs.some(e => e.v === 0 && e.t > 1.5));
+});
+
+test('finalize chiude le ribattute della stessa nota', () => {
+  const s = finalize([
+    { k: 60, v: 90, start: 0, end: 2, tr: 0 },
+    { k: 60, v: 95, start: 1, end: 2, tr: 0 },
+  ], [], [{ id: 0, name: 'P' }]);
+  assert.ok(s.notes[0].end <= 1, 'la prima nota termina prima della ribattuta');
+});

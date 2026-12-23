@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pianoform: free online grand piano with real samples and physical modelling | AlexTech.ai</title>
+  <meta name="description" content="Play a grand piano in your browser: real samples with computed dampers, pedals and sympathetic resonance, or a physically modelled string engine. Load MIDI and MusicXML, record and export to WAV. Free, no install.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <link rel="canonical" href="https://www.alextech.ai/strumenti/pianoform/">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="AlexTech.ai">
+  <meta property="og:title" content="Pianoform: free online grand piano">
+  <meta property="og:description" content="A grand piano in your browser: real samples with physical dampers, pedals and sympathetic resonance, or a modelled string engine. MIDI and MusicXML player, recorder, WAV export.">
+  <meta property="og:url" content="https://www.alextech.ai/strumenti/pianoform/">
+  <meta property="og:image" content="https://www.alextech.ai/strumenti/pianoform/icons/icon-512.png">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="Pianoform: free online grand piano">
+  <meta name="twitter:description" content="Sampled and physically modelled grand piano in the browser. MIDI, MusicXML, recording, WAV export.">
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://www.alextech.ai/strumenti/pianoform/#app","name":"Pianoform","url":"https://www.alextech.ai/strumenti/pianoform/","description":"Grand piano simulator in the browser: real samples with computed dampers, pedals and sympathetic resonance, or a physically modelled waveguide string engine. Plays MIDI and MusicXML, records, exports WAV.","applicationCategory":"MusicApplication","operatingSystem":"Any (web browser)","browserRequirements":"Requires a modern browser with Web Audio and WebGL","inLanguage":"en","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Sampled grand piano with physical dampers, pedals and sympathetic resonance","Physically modelled string engine (waveguide)","MIDI and MusicXML player with scrolling score","Web MIDI keyboard input","Recording and WAV export","Works offline once loaded"],"isPartOf":{"@id":"https://www.alextech.ai/#website"},"publisher":{"@id":"https://www.alextech.ai/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"AlexTech.ai","item":"https://www.alextech.ai/"},{"@type":"ListItem","position":2,"name":"Tools","item":"https://www.alextech.ai/en/tools/"},{"@type":"ListItem","position":3,"name":"Pianoform","item":"https://www.alextech.ai/strumenti/pianoform/"}]}]}</script>
+  <link rel="stylesheet" href="css/fonts.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ctext x=%2216%22 y=%2225%22 font-size=%2226%22 text-anchor=%22middle%22 font-family=%22Georgia%22 font-style=%22italic%22 fill=%22%23e3c27a%22%3EP%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/style.css?v=67">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#0d0b09">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <a class="home" href="../" title="Back to alextech.ai · Strumenti" aria-label="Back to alextech.ai"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
+      <span class="logo">Pianoform</span>
+      <span class="sub">hybrid &amp; physical<br>grand piano</span>
+    </div>
+    <div class="transport">
+      <div class="song">
+        <div class="song-title-wrap"><div id="songTitle">—</div></div>
+        <div id="songMeta"></div>
+      </div>
+    </div>
+    <input id="file" type="file" accept=".mid,.midi,.kar,.rmi,.xml,.musicxml,.mxl,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml" hidden>
+    <nav class="actions">
+      <div class="menu" id="menuOpen">
+        <button class="btn" aria-haspopup="menu" aria-expanded="false" title="Open a file, browse the public-domain library or a recent piece (or drag a file into the window)">Open <span class="caret" aria-hidden="true"></span></button>
+        <div class="pop" role="menu" hidden>
+          <button class="mi" id="btnOpen" role="menuitem">Open file…<small>MIDI · MusicXML · MXL</small></button>
+          <button class="mi" id="btnLibrary" role="menuitem">Library<small>30,000+ public-domain pieces</small></button>
+          <div class="msep" id="recentHead" hidden>Recent</div>
+          <div id="recent" role="none"></div>
+          <button class="mi mi-quiet" id="btnRecentClear" role="menuitem" hidden>Clear recent</button>
+        </div>
+      </div>
+      <button id="btnScore" class="btn" aria-pressed="false" title="Show or hide the scrolling score">Score</button>
+      <div class="menu" id="menuMidi">
+        <button id="btnMidiIn" class="btn" aria-haspopup="menu" aria-expanded="false" title="Connect a MIDI keyboard: choose device and channel">MIDI keyboard <span class="caret" aria-hidden="true"></span></button>
+        <div class="pop" role="menu" hidden>
+          <button class="mi" id="btnMidiScan" role="menuitem">Connect / rescan<small>Web MIDI</small></button>
+          <div class="msep">Devices</div>
+          <div id="midiDevs" role="none"></div>
+          <p class="mempty" id="midiEmpty" hidden>No MIDI input found: plug one in and rescan.</p>
+          <div class="msep">Channel</div>
+          <label class="mch"><span>Receive from</span><select id="midiCh" aria-label="MIDI channel"></select></label>
+        </div>
+      </div>
+      <button id="btnRec" class="btn" aria-pressed="false" title="Record what you play (keyboard, mouse, MIDI)"><i class="recdot" aria-hidden="true"></i><span>Record</span></button>
+      <div class="menu" id="menuExport">
+        <button class="btn" aria-haspopup="menu" aria-expanded="false" title="Save the recording or the piece">Export <span class="caret" aria-hidden="true"></span></button>
+        <div class="pop" role="menu" hidden>
+          <button class="mi" id="btnRecMid" role="menuitem" disabled>Recording as MIDI<small id="recInfo">record something first</small></button>
+          <button class="mi" id="btnBufMid" role="menuitem" disabled>Save what I just played<small id="bufInfo">keeps the last 5 minutes automatically</small></button>
+          <button class="mi" id="btnExport" role="menuitem">Piece as WAV<small>offline render · 48 kHz stereo</small></button>
+        </div>
+      </div>
+      <button id="btnHelp" class="btn" title="Keys, shortcuts and credits">Help</button>
+      <button id="btnPanel" class="btn gold">Settings</button>
+    </nav>
+  </header>
+
+  <main class="stage">
+    <section aria-label="About Pianoform" style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0">
+      <h1>Pianoform: grand piano in your browser</h1>
+      <p>Pianoform is a free grand piano simulator that runs entirely in the browser. It plays real piano samples with computed dampers, pedals and sympathetic string resonance, or a physically modelled string engine, and needs no install.</p>
+      <p>Play with the computer keyboard, the mouse, touch or a MIDI keyboard (Web MIDI). Open MIDI and MusicXML files, follow the scrolling score, loop a section, slow the tempo and use the metronome. Record what you play and export the recording as MIDI or the piece as a WAV file.</p>
+      <p>Part of the <a href="/en/tools/">AlexTech.ai tools</a>. Italian page: <a href="/strumenti/">Strumenti</a>.</p>
+    </section>
+    <canvas id="piano" aria-label="Grand piano"></canvas>
+    <canvas id="keys" aria-label="Keyboard"></canvas>
+    <canvas id="score" aria-label="Scrolling score"></canvas>
+    <div class="drop">Drop a MIDI or MusicXML file</div>
+    <div class="viewhint" aria-hidden="true">
+      <span class="h-mouse"><b>Right-click + drag</b> rotate</span>
+      <span class="h-mouse"><b>Mouse wheel</b> zoom</span>
+      <span class="h-mouse"><b>Double-click</b> reset view</span>
+      <span class="h-touch"><b>Two fingers</b> rotate and zoom</span>
+      <span class="h-touch"><b>Several fingers</b> play chords</span>
+    </div>
+    <button id="btnFull" class="ico stagebtn" title="Full screen" aria-label="Full screen" hidden><svg viewBox="0 0 24 24" class="ln"><path class="i-in" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="i-out" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
+    <button id="btnView" class="ico stagebtn" title="2D keyboard view" aria-label="2D keyboard view" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M3 6h18v12H3zM9 13v5M15 13v5M9 6v7M15 6v7"/></svg></button>
+    <div id="progress" role="status" hidden><span></span><i><b></b></i></div>
+    <div id="starting" role="status" hidden><i></i><i></i><i></i><span>Starting…</span></div>
+    <div id="toast" role="status"></div>
+  </main>
+
+  <footer class="bar">
+    <div class="tp" role="group" aria-label="Transport">
+      <button id="btnStart" class="ico" title="Back to start (Home)" aria-label="Start"><svg viewBox="0 0 24 24"><rect x="5" y="6" width="2.4" height="12" rx="1"/><path d="M19 6v12l-9.5-6z"/></svg></button>
+      <button id="btnBack" class="ico" title="Back 5 s" aria-label="Back 5 seconds"><svg viewBox="0 0 24 24"><path d="M11.5 6v12L3 12zM21 6v12l-8.5-6z"/></svg></button>
+      <button id="btnPlay" class="ico play" title="Play (Enter)" aria-label="Play / pause">
+        <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>
+        <svg class="i-pause" viewBox="0 0 24 24"><rect x="7" y="5.5" width="3.6" height="13" rx="1"/><rect x="13.4" y="5.5" width="3.6" height="13" rx="1"/></svg>
+      </button>
+      <button id="btnStop" class="ico" title="Stop (Esc)" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
+      <button id="btnFwd" class="ico" title="Forward 5 s" aria-label="Forward 5 seconds"><svg viewBox="0 0 24 24"><path d="M12.5 6v12L21 12zM3 6v12l8.5-6z"/></svg></button>
+      <button id="btnLoop" class="ico" title="Loop the piece" aria-label="Loop" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M5 10V9a3 3 0 0 1 3-3h10l-3-3M19 14v1a3 3 0 0 1-3 3H6l3 3"/></svg></button>
+      <button id="btnA" class="ico" title="Set point A of the section to loop" aria-label="Point A"><svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700">A</text></svg></button>
+      <button id="btnB" class="ico" title="Set point B: the A-B section loops" aria-label="Point B"><svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700">B</text></svg></button>
+      <button id="btnMetro" class="ico" title="Metronome" aria-label="Metronome" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M9 3h6l3 18H6zM12 6l4 11M16.5 10.5 12 17"/></svg></button>
+      <input id="metroBpm" type="number" min="40" max="208" step="1" value="120" aria-label="Metronome beats per minute" title="Beats per minute">
+      <button id="btnWait" class="ico" title="Wait for my notes (learn mode)" aria-label="Wait for my notes" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M8 3h8M8 21h8M8 3c0 4.5 8 5.5 8 9s-8 4.5-8 9M16 3c0 4.5-8 5.5-8 9s8 4.5 8 9"/></svg></button>
+    </div>
+    <span id="tNow" class="time">0:00</span>
+    <div class="seekwrap">
+      <i class="abband" hidden></i>
+      <input id="seek" type="range" min="0" max="1" step="0.0001" value="0" aria-label="Position">
+      <i class="abmark" id="markA" hidden>A</i><i class="abmark" id="markB" hidden>B</i>
+    </div>
+    <button id="tDur" class="time" title="Show remaining time">0:00</button>
+    <label class="mini" title="Dynamic compression: lifts soft passages for small or cheap speakers"><input id="loud" type="checkbox"> Loudness</label>
+    <label class="mini">Tempo <input id="rate" type="range" min="25" max="200" value="100"><output id="rateOut">100%</output></label>
+    <span class="stat" id="stat"><b id="voices">0 voices</b> · <span id="lat" title="Audio latency">—</span> · <span id="pedState" class="peds" aria-label="Pedals"><i data-k="sost">sust</i><i data-k="ton">sost</i><i data-k="una">una</i></span></span>
+  </footer>
+
+  <aside class="panel" aria-label="Settings">
+    <div class="phead">
+      <h2>Settings</h2>
+      <button id="btnClose" class="ico" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="pbody">
+      <section>
+        <h3>Instrument</h3>
+        <select id="preset" aria-label="Preset"></select>
+        <div class="prow">
+          <button id="btnSwap" class="btn sm" title="Keep two setups and switch between them to compare">⇄ <span id="slot">Setup A</span></button>
+          <button id="btnReset" class="btn sm" title="All instrument settings back to default (volume is kept)">Reset all</button>
+          <button id="btnLink" class="btn sm" title="Copy a link containing the current instrument setup">Copy link</button>
+        </div>
+        <canvas id="spectrum"></canvas>
+      </section>
+      <div id="controls"></div>
+      <details data-sec="View">
+        <summary><h3>View</h3></summary>
+        <label class="sel"><span>View</span><select id="viewMode" aria-label="View">
+          <option value="piano">Grand piano (3D)</option>
+          <option value="keys">Keyboard (flat, light on the GPU)</option>
+        </select></label>
+        <div id="only-piano">
+          <div class="ctl"><label><span>View height</span></label><input id="cam" aria-label="View height" type="range" min="0" max="1" step="0.01" value="0.4"></div>
+          <div class="row2">
+            <label class="sel"><span>Lid</span><select id="lid"><option value="aperto">open</option><option value="mezzo">half-stick</option><option value="tolto">removed</option></select></label>
+            <label class="sel"><span>Graphics quality</span><select id="quality"><option value="alta">high (bloom)</option><option value="media">medium</option><option value="bassa">low</option></select></label>
+          </div>
+          <p class="hint">Right-click + drag to rotate, wheel to zoom, double-click outside the keys to reset the view.</p>
+        </div>
+        <div class="ctl"><label><span>Note speed</span></label><input id="speed" aria-label="Note speed" type="range" min="0.2" max="1.2" step="0.01" value="0.55"></div>
+        <div class="ctl"><label><span>Visual look-ahead</span></label><input id="look" aria-label="Visual look-ahead" type="range" min="1" max="6" step="0.1" value="3.2"></div>
+        <label class="chk"><input id="keyLabels" type="checkbox"> Computer keys on the piano keys <kbd>Alt</kbd>+<kbd>K</kbd></label>
+        <label class="sel"><span>Physical keyboard</span><select id="kbSize" aria-label="Physical keyboard">
+          <option value="88">88 keys (full)</option>
+          <option value="76">76 keys</option>
+          <option value="61">61 keys</option>
+        </select></label>
+        <div class="ctl" id="kbShiftRow" hidden><label><span>Octave shift</span><output id="kbShiftOut"></output></label><input id="kbShift" aria-label="Octave shift" type="range" min="-2" max="2" step="1" value="0"></div>
+        <p class="hint" id="kbHint"></p>
+      </details>
+      <details data-sec="Tracks" open>
+        <summary><h3>Tracks</h3></summary>
+        <div id="tracks"></div>
+      </details>
+    </div>
+  </aside>
+
+  <dialog id="help" aria-label="Help">
+    <div class="phead">
+      <h2>Help</h2>
+      <button class="ico" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="dbody help" tabindex="-1" autofocus>
+      <section>
+        <h3>Playing</h3>
+        <p><kbd>Z</kbd>…<kbd>M</kbd> and <kbd>Q</kbd>…<kbd>P</kbd> play two octaves · <kbd>←</kbd><kbd>→</kbd> octave · <kbd>↑</kbd><kbd>↓</kbd> dynamics</p>
+        <p><kbd>Space</kbd> sustain pedal · left <kbd>Shift</kbd> una corda · right <kbd>Shift</kbd> sostenuto · <kbd>Enter</kbd> play/pause · <kbd>Esc</kbd> stop · <kbd>Home</kbd> start</p>
+        <p><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> back/forward 5 s · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> tempo · <kbd>Alt</kbd>+<kbd>L</kbd> loop · <kbd>Alt</kbd>+<kbd>A</kbd>/<kbd>B</kbd> section points · <kbd>Alt</kbd>+<kbd>M</kbd> metronome · <kbd>Alt</kbd>+<kbd>K</kbd> key labels</p>
+        <p>Click or touch the keys (closer to the edge = louder; several fingers play chords) and the pedals. Double-click a slider to reset it to its default. Click the total time to show the time remaining.</p>
+        <p><b>Record</b> captures the live performance (keyboard, mouse, MIDI); <b>Export → Recording as MIDI</b> saves it as .mid. <b>Export → Save what I just played</b> exports the last 5 minutes of live playing without pressing Record: the app always keeps them in memory. Pieces you open are kept under <b>Open → Recent</b>, in this browser only.</p>
+        <p><b>MIDI keyboard</b> is now a menu: pick which devices feed the app and which single channel to listen to. With a <b>61/76-key</b> controller, set its size in Settings → View: the keyboard view highlights the physical range and the MIDI input is transposed by octaves.</p>
+        <p><b>Wait</b> (hourglass ⧗ in the transport): the piece stops at each attack and waits until you play its notes; chords release when all their notes have been played. Ideal to learn a piece with a MIDI keyboard.</p>
+        <p><b>Settings → View → Keyboard</b> switches to a flat 88-key view: no 3D, very light on the GPU (fewer audio glitches and less battery). Notes you played rise like a piano roll coloured by velocity, upcoming notes fall onto the keys, and the panel at the top right shows the last velocity and the pedals (touch them to press).</p>
+        <p><b>Settings → Audio latency</b>: <i>Low</i> for playing, <i>Balanced</i> for weaker devices; the actual round-trip in ms is next to the voice counter. <b>Live velocity → Calibrate</b>: play your softest and your loudest note, and your dynamic range is stretched over the full one; <i>Light/Medium/Heavy</i> change the response curve, <i>Fixed velocity</i> ignores touch.</p>
+        <p><b>Library</b> (<b>Open → Library</b>): over 30,000 public-domain piano pieces (PDMX CC0/PDM transcriptions + Mutopia Project editions, CC BY-SA) you can search, filter and play on the spot. Pieces open like any file and land in <b>Recent</b>. Licenses and sources: <code>lib/LICENSES.txt</code>.</p>
+        <p><b>A/B</b> loop a section; the <b>metronome</b> accents the first beat. In the <b>Score</b>: click = jump there, drag = scroll, double-click = follow again.</p>
+      </section>
+      <section>
+        <h3>The engines</h3>
+        <p><b>Hybrid</b> (default, Settings → Sound engine): each note plays a recorded sample of a Yamaha C5 (individually retuned and level-matched by the Accurate-Salamander project), tuned by the model (temperaments, A₄ pitch, stretch). Dampers, half pedal, sostenuto and the sympathetic resonance of undamped strings are computed by the physical strings, driven by the samples. Samples: <a href="https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/" target="_blank" rel="noopener">Accurate-Salamander</a> by Chisato Yamauchi (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), from the <a href="https://archive.org/details/SalamanderGrandPianoV3" target="_blank" rel="noopener">Salamander Grand Piano V3</a> by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>), one note every minor third, eight velocity layers blended in level and brightness, trimmed to 8 s; repeated notes alternate layers.</p>
+        <p><b>Physical model</b>: every note is simulated, not sampled: 1–3 digital waveguide strings with stiffness dispersion (inharmonicity), frequency-dependent losses and two polarizations. The in-phase mode gives energy to the bridge (fast prompt decay), the horizontal one stays and sings on (double decay). The hammer is a mass on nonlinear felt with hysteresis, F = K(c<sup>p</sup> + α·d(c<sup>p</sup>)/dt), striking the vibrating string in real time. Tension modulation excites longitudinal modes ("phantom" partials); in the treble the duplex segments resonate. Dampers with felt thump, half pedal, sostenuto, una corda, key and pedal noises, sympathetic resonance of undamped strings, soundboard and image-source room.</p>
+        <p>Inharmonicity, decay, brightness and level tables are calibrated on the University of Iowa (MIS) Steinway samples, analysed with the same method applied to the model: in the treble the longer felt contact damps the attack harmonics, in the bass the soundboard radiates little of the lowest fundamentals.</p>
+        <p>The soundboard uses three binaural responses (bass, mid, treble) derived from bridge acceleration and pianist-ear pressure measurements on a concert grand: dataset by N. Plath, University of Hamburg, <a href="https://doi.org/10.5281/zenodo.3274772" target="_blank" rel="noopener">doi:10.5281/zenodo.3274772</a>, licence CC BY 4.0.</p>
+        <p><b>License</b>: Pianoform's code is © 2026 Alessandro Del Rosso, released under the <a href="https://www.gnu.org/licenses/agpl-3.0.html" target="_blank" rel="noopener">GNU AGPL 3.0</a> or later. <a href="https://github.com/Swallow74/pianoform" target="_blank" rel="noopener">Source code on GitHub</a>. Samples, impulse responses, music and bundled libraries keep their own licences.</p>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="library" aria-label="Public-domain library">
+    <div class="phead">
+      <h2>Public-domain library</h2>
+      <button class="ico" data-close aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="libbar">
+      <input id="libSearch" type="search" placeholder="Search composer or title…" aria-label="Search the library" autocomplete="off">
+      <label class="libsel"><span>Format</span><select id="libFmt" aria-label="Format">
+        <option value="0">Any</option><option value="1">MIDI</option><option value="2">MusicXML</option>
+      </select></label>
+      <label class="libsel"><span>Sort</span><select id="libSort" aria-label="Sort by">
+        <option value="t">Title A–Z</option><option value="c">Composer A–Z</option><option value="r">Best rated</option><option value="l">Longest first</option>
+      </select></label>
+      <span class="libn" id="libCount"></span>
+    </div>
+    <div class="dbody lib" id="libList" tabindex="-1" role="list" aria-label="Pieces"></div>
+    <p class="libfoot">Sources: PDMX (CC0 / Public Domain) · Mutopia Project (CC BY-SA) · <a href="lib/LICENSES.txt" target="_blank" rel="noopener">licenses</a></p>
+  </dialog>
+
+  <div id="splash">
+    <div class="sp-in">
+      <div class="sp-logo">Pianoform</div>
+      <div class="sp-sub">Hybrid &amp; physical grand piano</div>
+      <p>Recorded notes with physical dampers, pedals and string resonance, or strings, hammers and soundboard computed sample by sample in the browser.</p>
+      <button id="enter" class="btn gold big">Open the lid</button>
+      <div class="sp-load">Tuning…</div>
+      <p class="sp-credit">Samples: <a href="https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/" target="_blank" rel="noopener">Accurate-Salamander</a> by Chisato Yamauchi (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), from the <a href="https://archive.org/details/SalamanderGrandPianoV3" target="_blank" rel="noopener">Salamander Grand Piano V3</a> by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
+    </div>
+  </div>
+
+  <script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>
+  <script type="module" src="js/main.js?v=74"></script>
+</body>
+</html>

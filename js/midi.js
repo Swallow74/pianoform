@@ -1,0 +1,161 @@
+// Parser Standard MIDI File (formato 0/1/2) -> note e pedali in secondi.
+
+import parseMidiFile from './vendor/midi-file.js';
+
+export const TRACK_COLORS = ['#e8b14c', '#5fc4d6', '#e5738a', '#9b8cf2', '#7fd18b', '#f08a4b', '#d9d27a', '#6aa0f7'];
+
+export function parseMidi(buffer) {
+  const b = new Uint8Array(buffer);
+  const id = (p) => String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
+  const u32 = (p) => (b[p] << 24 | b[p + 1] << 16 | b[p + 2] << 8 | b[p + 3]) >>> 0;
+
+  // RIFF-RMID: l'SMF è incapsulato, si parte dal suo header
+  let p = 0;
+  while (p < b.length - 8 && id(p) !== 'MThd') p++;
+  if (id(p) !== 'MThd') throw new Error('Invalid MIDI file');
+  // midi-file rifiuta i chunk sconosciuti (ammessi dallo standard): si tengono header e MTrk
+  const parts = [b.slice(p, p + 8 + u32(p + 4))];
+  for (p += 8 + u32(p + 4); p <= b.length - 8; p += 8 + u32(p + 4))
+    if (id(p) === 'MTrk') parts.push(b.subarray(p, p + 8 + u32(p + 4)));
+  parts[0][10] = (parts.length - 1) >> 8; parts[0][11] = (parts.length - 1) & 255;
+  const smf = new Uint8Array(parts.reduce((n, x) => n + x.length, 0));
+  parts.reduce((o, x) => (smf.set(x, o), o + x.length), 0);
+
+  let mf;
+  try { mf = parseMidiFile(smf); } catch (e) { throw new Error(`Invalid MIDI file: ${e}`); }
+  const { format } = mf.header, div = smf[12] << 8 | smf[13];
+
+  const evs = []; // {tick, ord, tr, kind, ...}
+  const names = [];
+  const txt = (s) => s.trim() || null;   // midi-file decodifica i testi byte per byte (latin1)
+  let title = null, copyright = null;
+  let ord = 0;
+  mf.tracks.forEach((track, t) => {
+    let tick = 0;
+    for (const e of track) {
+      tick += e.deltaTime;
+      // file troncati: midi-file legge oltre la fine e lascia campi undefined
+      if ((e.type === 'noteOn' || e.type === 'noteOff') && e.velocity !== undefined)
+        evs.push({ tick, ord: ord++, tr: t, ch: e.channel, kind: e.type === 'noteOn' ? 'on' : 'off', k: e.noteNumber, v: e.velocity });
+      else if (e.type === 'controller' && e.value !== undefined)
+        evs.push({ tick, ord: ord++, tr: t, ch: e.channel, kind: 'cc', cc: e.controllerType, v: e.value });
+      else if (e.type === 'setTempo' && e.microsecondsPerBeat > 0) evs.push({ tick, ord: ord++, kind: 'tempo', us: e.microsecondsPerBeat });
+      else if (e.type === 'trackName' || e.type === 'instrumentName') {
+        if (!names[t]) names[t] = e.text.trim();
+        if (e.type === 'trackName' && t === 0 && title == null) title = txt(e.text); // nome della sequenza
+      } else if (e.type === 'copyrightNotice' && copyright == null) copyright = txt(e.text);
+      else if (e.type === 'endOfTrack') break;
+    }
+  });
+
+  evs.sort((a, c) => a.tick - c.tick || (a.kind === 'tempo' ? -1 : 0) - (c.kind === 'tempo' ? -1 : 0) || a.ord - c.ord);
+
+  // tempo map -> secondi
+  const smpte = div & 0x8000;
+  const tps = smpte ? (256 - (div >> 8)) * (div & 0xff) : 0;
+  let us = 500000, lastTick = 0, sec = 0;
+  const notes = [], controls = [], open = new Map();
+  const used = new Set();
+  for (const e of evs) {
+    sec += smpte ? (e.tick - lastTick) / tps : (e.tick - lastTick) * us / 1e6 / div;
+    lastTick = e.tick;
+    if (e.kind === 'tempo') { us = e.us; continue; }
+    if (e.ch === 9) continue; // batteria
+    if (e.kind === 'cc') {
+      if (e.cc === 64 || e.cc === 66 || e.cc === 67) controls.push({ t: sec, cc: e.cc, v: e.v });
+      continue;
+    }
+    let k = e.k;
+    while (k < 21) k += 12;
+    while (k > 108) k -= 12;
+    const key = e.tr * 2048 + e.ch * 128 + k;
+    const prev = open.get(key);
+    if (prev) { prev.end = Math.max(prev.start + 0.03, sec); open.delete(key); }
+    if (e.kind === 'on') {
+      const n = { k, v: e.v, start: sec, end: sec + 0.5, tr: e.tr, ch: e.ch };
+      notes.push(n); open.set(key, n); used.add(e.tr);
+    }
+  }
+  for (const n of open.values()) n.end = Math.max(n.start + 0.3, sec);
+  const song = finalize(notes, controls, [...used].sort((a, c) => a - c).map(t => ({ id: t, name: names[t] || `Track ${t + 1}` })), format);
+  song.title = title;            // meta 0x03 della traccia 0: il nome del brano, quando c'è
+  song.copyright = copyright;    // meta 0x02
+  return song;
+}
+
+export function finalize(notes, controls, tracks, format = 1) {
+  notes.sort((a, c) => a.start - c.start || a.k - c.k);
+  // stessa nota ribattuta prima del rilascio: chiude la precedente
+  const last = new Map();
+  for (const n of notes) {
+    const p = last.get(n.k);
+    if (p && p.end > n.start - 0.004) p.end = Math.max(p.start + 0.02, n.start - 0.004);
+    last.set(n.k, n);
+  }
+  controls.sort((a, c) => a.t - c.t);
+  const idx = new Map(tracks.map((t, i) => [t.id, i]));
+  tracks.forEach((t, i) => { t.color = TRACK_COLORS[i % TRACK_COLORS.length]; t.on = true; t.count = 0; });
+  let maxDur = 0, duration = 0;
+  for (const n of notes) {
+    const t = tracks[idx.get(n.tr)];
+    n.ti = idx.get(n.tr); t.count++;
+    maxDur = Math.max(maxDur, n.end - n.start);
+    duration = Math.max(duration, n.end);
+  }
+  for (const c of controls) duration = Math.max(duration, c.t);
+  return { notes, controls, tracks, maxDur, duration: duration + 1.5, format };
+}
+
+// Pedale di sostenuto automatico: molti MIDI (soprattutto di Internet) non contengono
+// i dati del pedale, e senza sustain il brano suona "secco" e scollegato.
+// Lo si ricava dalle note: il pedale scende quando comincia a suonare e risale poco
+// dopo l'ultima nota, come fa un pianista.
+// Scrittore SMF (formato 1): traccia 0 = tempo, traccia 1 = esecuzione.
+// events: [{t, type:'on'|'off'|'cc', k?, cc?, v}], t in secondi.
+export function writeMidi(events, { bpm = 120, name = 'Pianoform' } = {}) {
+  const tpq = 480;
+  const tk = (t) => Math.max(0, Math.round(t * bpm / 60 * tpq));
+  const vlq = (v) => { const out = [v & 0x7f]; v >>= 7; while (v) { out.unshift((v & 0x7f) | 0x80); v >>= 7; } return out; };
+  const meta = (dt, type, data) => [...vlq(dt), 0xff, type, ...vlq(data.length), ...data];
+  const ev = (dt, st, d1, d2 = null) => d2 == null ? [...vlq(dt), st, d1] : [...vlq(dt), st, d1 & 0x7f, Math.max(0, Math.min(127, d2))];
+  const us = Math.round(60e6 / bpm);
+  const t0 = [...meta(0, 0x51, [us >> 16 & 255, us >> 8 & 255, us & 255]), ...meta(0, 0x2f, [])];
+  const seq = events.slice().sort((a, c) => tk(a.t) - tk(c.t) || (a.type === 'off' ? -1 : 0) - (c.type === 'off' ? -1 : 0));
+  const t1 = [...meta(0, 0x03, [...name].map(c => c.charCodeAt(0) & 0x7f)), ...ev(0, 0xc0, 0)];
+  let last = 0;
+  for (const e of seq) {
+    const t = tk(e.t), dt = t - last; last = t;
+    if (e.type === 'on') t1.push(...ev(dt, 0x90, e.k, e.v));
+    else if (e.type === 'off') t1.push(...ev(dt, 0x80, e.k, 64));
+    else if (e.type === 'cc') t1.push(...ev(dt, 0xb0, e.cc, e.v));
+  }
+  t1.push(...meta(0, 0x2f, []));
+  const chunk = (bytes) => {
+    const n = bytes.length, out = new Uint8Array(8 + n);
+    out.set([0x4d, 0x54, 0x72, 0x6b, n >> 24 & 255, n >> 16 & 255, n >> 8 & 255, n & 255]);
+    out.set(bytes, 8);
+    return out;
+  };
+  const head = new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, tpq >> 8, tpq & 255]);
+  const a = chunk(t0), b = chunk(t1);
+  const out = new Uint8Array(head.length + a.length + b.length);
+  out.set(head); out.set(a, head.length); out.set(b, head.length + a.length);
+  return out;
+}
+
+export function autoPedal(notes, delay = 0.14) {
+  const pts = [];
+  for (const n of notes) { pts.push([n.start, 1]); pts.push([n.end, -1]); }
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);   // a parità di tempo chiude prima
+  const evs = [];
+  let held = 0, down = false, upAt = Infinity;
+  for (const [t, d] of pts) {
+    if (upAt <= t) { evs.push({ t: upAt, cc: 64, v: 0, auto: true }); down = false; upAt = Infinity; }
+    held += d;
+    if (d > 0 && held === 1 && !down) { evs.push({ t: Math.max(0, t - 0.015), cc: 64, v: 127, auto: true }); down = true; }
+    else if (d < 0 && held === 0 && down) upAt = t + delay;
+  }
+  if (down) evs.push({ t: upAt === Infinity ? (pts.length ? pts[pts.length - 1][0] + delay : 0) : upAt, cc: 64, v: 0, auto: true });
+  evs.sort((a, b) => a.t - b.t);
+  return evs;
+}

@@ -1,0 +1,14 @@
+Risposte all'impulso della tavola armonica (sb-bass.wav, sb-mid.wav, sb-treble.wav)
+
+Derivate dal dataset:
+  Niko Plath (Universität Hamburg, progetto "Physis"), "Influence of Playing on the Tonal Characteristics
+  of a Concert Piano - Dataset", Zenodo, https://doi.org/10.5281/zenodo.3274772
+  Licenza: Creative Commons Attribution 4.0 International (CC BY 4.0)
+
+Modifiche: stima della funzione di trasferimento accelerazione al ponticello -> pressione
+binaurale (posizione del pianista, camera anechoica) con stimatore H1 sui transitori di
+attacco di 44 tasti, raggruppati in tre registri; sbiancamento in 1/3 d'ottava; struttura fine di ciascun orecchio (75% risposta comune) per
+conservare la decorrelazione interaurale reale;
+troncamento per bande del rumore di stima; ricampionamento a 48 kHz.
+Correzione di timbro ("corpo") a fase minima applicata in seguito: +8..+14 dB sotto 160 Hz,
+-2 dB a 0.8-1.3 kHz, +2..+5 dB a 2-12 kHz.

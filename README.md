@@ -1,0 +1,189 @@
+# Pianoform
+
+Pianoforte a coda simulato nel browser, con due motori (Regolazioni → Sound engine):
+
+- **Ibrido** (default): ogni nota è un campione dell'Accurate-Salamander (Salamander Grand
+  Piano rimasterizzato: note riaccordate, livelli uniformi, rumori rimossi), accordato
+  dal modello (temperamenti, diapason, stretch); smorzatori, mezzo pedale e risonanza
+  simpatica sono calcolati dalle corde fisiche, eccitate dai campioni. Otto strati di
+  velocità; livello e brillantezza sono interpolati tra gli strati (filtro a mensola
+  tarato sui campioni), le note ribattute alternano due strati e variano di poco
+  intonazione e livello. Sotto i campioni gravi suona anche la corda fisica, filtrata sotto
+  180 Hz ("Bass body", default 300%): i campioni Salamander hanno fondamentali deboli e da soli i bassi suonano
+  come note medie. Dopo 1 s il corpo cala con un T60 aggiuntivo di 30 s, altrimenti con il pedale
+  la corda (coda di 40 s) restava da sola come rombo dopo la fine del campione. L'allargamento stereo agisce solo sul modello fisico (sui campioni, già stereo,
+  porterebbe l'immagine in controfase).
+- **Modello fisico**: corde a guida d'onda digitale con martelletto non lineare,
+  dispersione, accoppiamento al ponticello, tavola armonica **misurata** e sala a
+  convoluzione, senza campioni.
+
+## Avvio
+
+```sh
+./serve.sh          # http://127.0.0.1:8765/
+./serve.sh 9000     # altra porta
+```
+
+Serve un server statico (non `file://`): AudioWorklet, moduli ES e `fetch` non
+funzionano su file locale, e il contesto Web Audio richiede un'origine sicura.
+
+## Deploy su alextech.ai
+
+```sh
+./deploy-alextech.sh            # https://www.alextech.ai/strumenti/pianoform/
+./deploy-alextech.sh --dry-run  # mostra cosa cambierebbe
+```
+
+Prima esegue `node scripts/build.mjs`: il codice va online minificato e senza sourcemap
+(`dist/`, ignorata da git), i sorgenti di `js/` restano in locale. Poi carica via rsync (host SSH `alextech`) solo i file dell'app in una cartella dedicata
+sul server e verifica che pagina, worklet e campioni rispondano 200. La scheda
+nella pagina Strumenti del sito sta nel repo alextech (`strumenti.php`).
+I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
+
+## Struttura
+
+| file | cosa fa |
+|---|---|
+| `js/model.js` | progetto fisico delle corde: tempi di decadimento, inarmonicità, perdita in funzione della frequenza, scordatura, temperamenti storici, parametri di default e preset |
+| `js/piano-worklet.js` | motore audio (AudioWorklet): corde, martelletto, smorzatori, pedali, risonanza simpatica, rumori di rilascio, limitatore, allargamento stereo |
+| `js/audio.js` | grafo: corde → tre tavole misurate + diretto → sala → master → limitatore |
+| `js/midi.js` | parser MIDI (formato 0/1/2), normalizzazione delle velocità e scrittore SMF per l'export delle esecuzioni |
+| `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi e dinamiche |
+| `js/score.js` | spartito scorrevole sincronizzato: due righi, note attive in colore, clic = seek |
+| `js/renderer3d.js` | vista 3D three.js: cassa laccata, telaio dorato, corde vibranti, smorzatori, tasti e pedali 3D, ombre, riflessi, bloom; tasto destro ruota, rotella avvicina, doppio clic ripristina |
+| `js/renderer.js` | vista 2D su canvas, usata solo se WebGL non è disponibile |
+| `js/keys.js` | vista "Tastiera" (Regolazioni → View): 88 tasti piatti a tutta larghezza su canvas 2D, niente WebGL — le note in arrivo scendono sui tasti (impara), quelle suonate salgono come un piano-roll colorato per velocity, pannello con l'ultima velocity e i pedali cliccabili |
+| `js/engine.js` | il motore come libreria: `Pianoform.create(ctx)` per usarlo in altri progetti |
+| `js/vendor/` | three.js r170 e addon (licenza MIT in `THREE-LICENSE`), parser SMF midi-file 1.2.4 (MIT in `MIDI-FILE-LICENSE`, due ritocchi marcati `[Pianoform]`), locali: nessun CDN |
+| `js/main.js` | interfaccia, riproduzione, registrazione, metronomo, sezione A-B, export WAV/MIDI, collegamento condivisibile, pannello Regolazioni |
+| `sw.js` + `manifest.webmanifest` + `icons/` | PWA: installabile e utilizzabile offline |
+| `ir/` | risposte all'impulso della tavola armonica (misurate) + `CREDITS.txt` |
+| `samples/` | campioni del motore ibrido (Accurate-Salamander, 240 FLAC, 60 MB) + `CREDITS.txt` |
+| `test/` | test headless: `npm test` (parser MIDI/XML, round-trip SMF, motore, rumore di rilascio, temperamenti) |
+
+## Taratura
+
+Il suono è stato tarato misurando l'esecuzione di riferimento (`Arabesque n. 1`,
+Debussy) e confrontandola, spettro per spettro, con l'output del motore.
+I valori di default sono quelli che minimizzano lo scarto:
+
+| grandezza | video di riferimento | Pianoform |
+|---|---|---|
+| correlazione L/R, banda 250 Hz–1 kHz | 0,23 | 0,35 |
+| laterale/medio, stessa banda | −2,0 dB | −3,1 dB |
+| corpo a 4 kHz (rel. al totale) | −30,8 dB | −32,3 dB |
+| centroide spettrale degli accordi | 523 Hz | 539 Hz |
+| loudness integrata | −14,8 LUFS | −15,2 LUFS |
+| coda T20 | 1,75 s | 1,25 s |
+
+## Pedali
+
+I tre pedali sono cliccabili sul pianoforte e funzionano anche da tastiera:
+
+| pedale | MIDI | effetto | tasto |
+|---|---|---|---|
+| forte | CC 64 | sostenuto (tutti gli smorzatori si alzano) | `spazio` |
+| tonale | CC 66 | sostenuto selettivo: restano sospese solo le note già premute | `shift` destro |
+| una corda | CC 67 | pedale d'esercizio: il martelletto è più morbido e colpiscono 2 corde su 3 | `shift` sinistro |
+
+Nelle esecuzioni registrate i pedali si muovono come nel brano originale: in un
+Debussy, per esempio, si usa solo il sostenuto.
+
+**Sostenuto automatico**: molti MIDI non contengono i dati del pedale (è il caso di
+`Arabesque1_Mutopia.mid` e `Gymnopedie No.1.mid`), e senza sustain il brano suona
+secco e scollegato. In quel caso il pedale viene ricavato dalle note: scende
+all'attacco e risale poco dopo l'ultima nota. Si disattiva dal cursore
+"Sostenuto automatico" (Regolazioni → Suono); sui file che hanno già i dati del
+pedale non viene mai applicato.
+
+## Suonare
+
+- **Vista Tastiera** (Regolazioni → View → Keyboard): pianoforte piatto a tutta larghezza,
+  niente 3D: pesa molto meno sulla GPU (meno glitch audio e meno batteria su tablet e
+  portatili). Le note del brano scendono verso i tasti, la scia di ciò che suoni sale come
+  un piano-roll colorato per velocity; in alto a destra velocity dell'ultima nota e pedali.
+- **Latenza**: Regolazioni → Audio latency (bassa / bilanciata, è il `latencyHint` del
+  contesto); i millisecondi reali sono nella barra in basso. Cambiare valore ricostruisce
+  il grafo senza ricaricare i campioni.
+- **Velocity dal vivo**: Calibrate (suona il tuo pianissimo e il tuo fortissimo: l'intervallo
+  viene steso su tutta la dinamica), curve Light/Medium/Heavy e velocity fissa.
+- **MIDI**: il menu "MIDI keyboard" sceglie i dispositivi e il canale (uno solo o tutti).
+- **Aspetta** (clessidra): il brano si ferma a ogni attacco e riparte quando suoni le note
+  giuste; l'accordo si sblocca quando le hai suonate tutte.
+- **Registrazione retroattiva**: gli ultimi 5 minuti di esecuzione live restano sempre in
+  memoria; Export → "Save what I just played" li scrive in .mid senza premere Record.
+- **Tastiere corte** (61/76 tasti, Regolazioni → View): l'estensione fisica è evidenziata
+  nella vista Tastiera e l'ingresso MIDI è trasposto d'ottava con lo stesso spostamento.
+
+## Note
+
+- **Velocità**: molti MIDI usano scale di velocità più basse della media. Al
+  caricamento, se la mediana è sotto 70, il motore compensa da solo (cursore
+  "Velocità del file" in Regolazioni → Suono).
+- **Rumore del pedale**: spento di default (`pedNoise` = 0); si riaccende dal
+  cursore "Rumore del pedale". Il **rilascio dei tasti** (scatto della molla e
+  stridio del feltro sulla corda viva) è attivo: cursore "Rumore di rilascio".
+- **Export WAV**: usa lo stesso grafo della riproduzione, via `OfflineAudioContext`.
+
+## Studiare
+
+- **Spartito**: pulsante "Spartito" sopra la scena; funziona con MusicXML
+  (attacchi, righi e alterazioni dal file) e con i MIDI (rigo in base all'altezza).
+  Clic = vai al punto, trascina = scorri, doppio clic = torna a seguire.
+- **Sezione A-B**: A segna l'inizio, B la fine e mette in ripetizione; il pulsante
+  loop alterna spento → tutto il brano → A-B.
+- **Metronomo**: pulsante a forma di metronomo, 40–208 bpm, accento sul primo movimento.
+- **Registra / Esporta MIDI**: ciò che suoni (tastiera del computer, mouse, MIDI in)
+  viene catturato e salvato come Standard MIDI File formato 1.
+- **Copia link**: l'assetto dello strumento (cursori, temperamento, eventuale A-B)
+  finisce nell'indirizzo `#p=…`: chi apre il link suona il tuo stesso pianoforte.
+
+## Temperamenti
+
+Oltre all'equabile, `noteFreq` applica tabelle di centesimi per classe di altezza
+ancorate a Do (valori da Barbour): pitagorica, mesotonica ¼ di comma (Aaron),
+Werckmeister III, Kirnberger III, Vallotti. Si scelgono in Regolazioni → Accordatura:
+con i preset "Sala barocca" o "Pianoforte d'epoca" le terze delle tonalità vicine diventano
+pure e le tonalità lontane cambiano colore.
+
+## Usarlo come libreria
+
+```js
+import { Pianoform } from './js/engine.js';
+const p = await Pianoform.create(new AudioContext());
+p.noteOn(60, 96); p.pedal(64, 127);
+await p.setParams({ temper: 'werckmeister', a4: 430 });
+```
+
+## Sviluppo
+
+```sh
+npm test                  # node --test: parser, round-trip MIDI, motore
+./serve.sh                # poi: installabile come PWA (sw.js pre-cacha tutto)
+```
+
+## Licenza
+
+Copyright (C) 2026 Alessandro Del Rosso. Il codice di Pianoform è distribuito con licenza
+**GNU AGPL 3.0 o successiva** (`LICENSE`).
+
+Restano con la propria licenza i materiali di terzi: `js/vendor/` (MIT), `fonts/`,
+`samples/` e `ir/` (CC BY, vedi `CREDITS.txt`), la libreria `lib/` (`lib/LICENSES.txt`).
+Il brano di prova in `test/` (Bach, BWV 772) viene da PDMX (CC0). I font Cormorant Garamond e Inter
+sono sotto SIL Open Font License 1.1. La libreria `lib/` non è nel repository per dimensioni.
+
+## Crediti
+
+Le risposte all'impulso della tavola armonica derivano dal dataset di Niko Plath
+(Universität Hamburg), licenza CC BY 4.0 — vedi `ir/CREDITS.txt` per i dettagli
+di stima, trattamento e correzioni.
+
+I campioni del motore ibrido sono dell'Accurate-Salamander Grand Piano V6.2e di Chisato
+Yamauchi (CC BY 4.0), rimasterizzazione del Salamander Grand Piano V3 di Alexander Holm
+(Yamaha C5, CC BY 3.0) — vedi `samples/CREDITS.txt`.
+
+## Riferimenti
+
+Chaigne & Askenfelt 1994 (martelletto non lineare) · Bank 2000/2003 (modello a
+guida d'onda) · Välimäki et al. (filtri di perdita) · Van Duyne & Smith 1994
+(dispersione) · Weinreich 1977 (accoppiamento al ponticello).

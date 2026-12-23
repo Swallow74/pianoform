@@ -1,0 +1,17 @@
+Accurate-Salamander Grand Piano V6.2e
+Autore: Chisato Yamauchi (Accurate-Salamander Project), accordatura di Hiroharu Narikawa
+Fonte: https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/
+Download: https://archive.org/details/httpswww.ir.isas.jaxa.jpcyamauchaccuratesalamander
+Licenza: Creative Commons Attribution 4.0 (CC BY 4.0) - https://creativecommons.org/licenses/by/4.0/
+
+Basato su:
+Salamander Grand Piano V3
+Autore: Alexander Holm (Yamaha C5, due AKG C414 in coppia AB a ~12 cm dalle corde)
+Fonte: https://archive.org/details/SalamanderGrandPianoV3
+Licenza: Creative Commons Attribution 3.0 (CC BY 3.0) - https://creativecommons.org/licenses/by/3.0/
+
+Modifiche per Pianoform: una nota ogni terza minore (La0-Do8), strati di velocità
+2/4/6/8/10/12/14/16, attacco allineato (4 ms prima dell'onset), durata massima 8 s con
+dissolvenza di 0,8 s, PCM 16 bit stereo alla frequenza di campionamento originale del file
+(che contiene la riaccordatura). Correzioni per tasto di accordatura e volume e curva di
+velocità (amp_veltrack 98,5%) riprese dall'sfz Accurate-Salamander. Nomi: <nota MIDI>v<strato>.flac

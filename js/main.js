@@ -1,0 +1,1492 @@
+import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } from './model.js?v=61';
+import { buildGraph, applyMix, workletParams, roomIR, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=64';
+import { parseMidi, TRACK_COLORS, autoPedal, writeMidi } from './midi.js?v=62';
+import { parseMusicXml, unzipMxl } from './xml.js?v=63';
+import { bachPrelude } from './demo.js?v=59';
+import { PianoView } from './renderer.js?v=61';
+import { KeysView } from './keys.js?v=2';
+import { ScoreView } from './score.js?v=60';
+
+const $ = (s) => document.querySelector(s);
+// la versione cambia quando cambiano i default in js/model.js: le preferenze salvate con i default
+// vecchi non vanno a mascherare la taratura nuova (le vecchie restano in 'physis-piano-v1'/'v3', 'pianoform-piano-v1'/'v2'/'v3'/'v4'/'v5'/'v6')
+const STORE = 'pianoform-piano-v7';
+const DESIGN_KEYS = ['a4', 'temper', 'persp', 'stretch', 'inharm', 'detune', 'hardness', 'sustain', 'bright', 'damper', 'phantom', 'duplex', 'polar', 'prompt', 'after', 'tuneJitter'];
+const MIX_KEYS = ['soundboard', 'reverb', 'width', 'presence', 'bass', 'volume', 'loud'];
+const WK_KEYS = ['knock', 'pedNoise', 'relNoise', 'symp', 'velCurve', 'maxVoices', 'engine', 'damper', 'body'];
+// voci che non toccano le note campionate del motore ibrido (agiscono solo sul modello fisico)
+const PHYS_ONLY = new Set(['hardness', 'knock', 'relNoise', 'inharm', 'detune', 'bright', 'polar', 'prompt', 'tuneJitter', 'phantom', 'duplex']);
+// nel motore ibrido cambiano solo la risonanza delle corde, non la nota
+const PHYS_RES = new Set(['sustain', 'after', 'soundboard']);
+
+let P = { ...DEFAULTS };
+let velGainUser = false;   // true se l'utente ha regolato a mano l'amplificazione delle velocità
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE) || '{}');
+  // preferenze salvate prima della loudness leggera: si riparte con la loudness spenta, il resto resta
+  if ((saved.prefV ?? 0) < 8) delete saved.loud;
+  // riverbero dell'ibrido portato a 25%: chi aveva il vecchio default (3%) passa al nuovo
+  if ((saved.prefV ?? 0) < 9 && saved.engine !== 'physical' && saved.reverb === 0.03) delete saved.reverb;
+  // corpo dei bassi: chi aveva il vecchio default (500%) passa al nuovo (800%)
+  if ((saved.prefV ?? 0) < 10 && saved.body === 5) delete saved.body;
+  // corpo dei bassi riportato a 300%: chi aveva il default 800% passa al nuovo
+  if ((saved.prefV ?? 0) < 11 && saved.body === 8) delete saved.body;
+  Object.assign(P, saved, { prefV: 11 });
+} catch (e) { /* storage non disponibile */ }
+// un collegamento condiviso (#p=...) prevale sulle preferenze salvate: è quello che l'amico ha tarato
+const urlCfg = (() => { const m = /(?:^|&)p=([^&]+)/.exec(location.hash.slice(1)); if (!m) return null; try { return JSON.parse(decodeURIComponent(escape(atob(m[1])))); } catch { return null; } })();
+let pendingAb = null;
+if (urlCfg) { pendingAb = urlCfg.ab ?? null; delete urlCfg.ab; Object.assign(P, urlCfg); if (urlCfg.velGain != null) velGainUser = true; }
+const save = () => { try { localStorage.setItem(STORE, JSON.stringify(P)); } catch (e) { /* ignora */ } };
+// preferenze dell'interfaccia (non del suono): etichette dei tasti, tempo restante, sezioni aperte,
+// vista (piano 3D / tastiera piatta), latenza audio, modalità aspetta, MIDI (dispositivi e canale),
+// tastiera fisica corta (61/76 tasti) con spostamento d'ottava
+const UI_STORE = 'pianoform-ui-v1';
+const UI = {
+  labels: matchMedia('(pointer: fine)').matches, remain: false, open: { Sound: true, Tracks: true },
+  view: 'piano', lat: 'low', wait: false, midiCh: 0, midiSel: null, kb: { size: 88, shift: 0 },
+};
+try { Object.assign(UI, JSON.parse(localStorage.getItem(UI_STORE) || '{}')); } catch (e) { /* storage non disponibile */ }
+UI.view = UI.view === 'keys' ? 'keys' : 'piano';
+UI.lat = UI.lat === 'balanced' ? 'balanced' : 'low';
+UI.midiCh = Math.max(0, Math.min(16, UI.midiCh | 0));
+UI.kb = { size: 88, shift: 0, ...(UI.kb || {}) };
+if (![61, 76, 88].includes(UI.kb.size)) UI.kb.size = 88;
+UI.kb.shift = Math.max(-2, Math.min(2, UI.kb.shift | 0));
+const saveUi = () => { try { localStorage.setItem(UI_STORE, JSON.stringify(UI)); } catch (e) { /* ignora */ } };
+
+// ---------- tastiere corte: finestra fisica e trasposizione dell'ingresso MIDI ----------
+const KB_BASE = { 88: LOW, 76: 28, 61: 36 };         // nota più grave consueta: A0 / Mi1 / Do2
+const NOTE_NAMES = ['C', 'C♯', 'D', 'E♭', 'E', 'F', 'F♯', 'G', 'A♭', 'A', 'B♭', 'B'];
+const noteName = (m) => NOTE_NAMES[m % 12] + (Math.floor(m / 12) - 1);
+const kbTrans = () => UI.kb.size < KEYS ? UI.kb.shift * 12 : 0;
+function kbWindow() {                                  // [nota grave, nota acuta] suonabili dai tasti fisici, o null
+  const size = UI.kb.size;
+  if (size >= KEYS) return null;
+  const lo = KB_BASE[size] + kbTrans();
+  return [Math.max(LOW, lo), Math.min(LOW + KEYS - 1, lo + size - 1)];
+}
+
+// ---------- viste: gran coda (3D, o 2D di riserva) e Tastiera piatta ----------
+let cvEl = $('#piano');
+const cvKeys = $('#keys');
+let pianoView = null, keysView = null, view = null;
+const viewMode = () => UI.view;
+async function makePianoView() {
+  const v = await newPianoView();
+  v.speed = +$('#speed').value; v.lookahead = +$('#look').value; v.camH = +$('#cam').value;
+  bindPointers(cvEl);          // una sola volta: la vista piano si crea una volta sola
+  return v;
+}
+async function newPianoView() {
+  try { const { PianoView3D } = await import('./renderer3d.js?v=61'); return new PianoView3D($('#piano')); }
+  catch (e) { console.warn('Vista 3D non disponibile, uso la 2D:', e); document.body.classList.add('flat');
+    const c = $('#piano'), n = c.cloneNode(); c.replaceWith(n); // un canvas già WebGL non dà più il contesto 2D
+    document.querySelectorAll('.pedlab').forEach(el => el.remove());
+    cvEl = n;
+    return new PianoView(n); }
+}
+function ensureKeysView() {
+  if (keysView) return;
+  keysView = new KeysView(cvKeys);
+  keysView.setEngine(P.engine);
+  keysView.lookahead = +$('#look').value;
+  bindPointers(cvKeys);
+}
+async function setViewMode(mode) {
+  if (mode === UI.view && view) return;
+  if (mode === 'keys') ensureKeysView(); else if (!pianoView) pianoView = await makePianoView();
+  UI.view = mode; saveUi();
+  view = mode === 'keys' ? keysView : pianoView;
+  view.setEngine(P.engine);
+  syncViewUI();
+  document.body.classList.toggle('keys-on', mode === 'keys');
+  $('#viewMode').value = mode;
+  syncViewBtn();
+  view.resize();
+  if (!kbLayer.hidden) placeKeyLabels();
+}
+// la vista scelta all'avvio: con "keys" il 3D non viene nemmeno caricato (meno GPU, meno batteria)
+if (UI.view === 'keys') { ensureKeysView(); view = keysView; document.body.classList.add('keys-on'); }
+else { pianoView = await makePianoView(); view = pianoView; }
+view.setEngine(P.engine);
+syncViewUI();
+function syncViewUI() { $('#speed').closest('.ctl').hidden = UI.view === 'keys'; }   // la vista piatta usa solo il look-ahead
+let G = null;              // grafo audio
+let song = bachPrelude();
+let songName = 'J. S. Bach — Prelude in C major, BWV 846';
+let songFile = '';                 // file di provenienza (tooltip del titolo)
+const levels = new Float32Array(KEYS);
+let voices = 0;
+
+// spartito scorrevole (overlay sopra la scena)
+const score = new ScoreView($('#score'));
+let scoreShown = false;
+score.onSeek = (t) => { ensureAudio(); seek(t); };
+
+// ---------- stato tasti/pedali ----------
+const live = new Map();               // nota -> colore
+const livePed = { sustain: 0, sost: 0, una: 0 };
+const pedFromCC = { 64: 'sustain', 66: 'sost', 67: 'una' };
+
+// ---------- lettore ----------
+const pl = { playing: false, rate: 1, scoreAt: 0, ctxAt: 0, ni: 0, ci: 0, pending: [], vprev: 0, hold: false, waitGroup: null, waitTip: false };
+let loopMode = 0;                          // 0 = niente, 1 = tutto il brano, 2 = sezione A-B
+const ab = { a: null, b: null };
+const metro = { on: false, bpm: 120, next: 0, beat: 0 };
+const rec = { on: false, t0: 0, evs: [] };
+// modalità "aspetta": il brano si ferma sull'attacco e riparte quando suoni le note giuste
+// buffer retroattivo: gli ultimi RB_SPAN secondi di esecuzione, sempre in memoria
+const RB_SPAN = 300;
+const RB = { evs: [] };
+let rbN = 0;
+function rbAdd(e) {
+  const t = performance.now() / 1000;
+  RB.evs.push({ ...e, t });
+  while (RB.evs.length && RB.evs[0].t < t - RB_SPAN) RB.evs.shift();
+  if (++rbN % 16 === 0) refreshBufInfo();
+}
+
+const ctxTime = (s) => pl.ctxAt + (s - pl.scoreAt) / pl.rate;
+function scoreNow(lat = 0) {
+  if (!pl.playing || !G || pl.hold) return pl.scoreAt;
+  return Math.max(0, pl.scoreAt + (G.ctx.currentTime - lat - pl.ctxAt) * pl.rate);
+}
+const latency = () => G ? (G.ctx.outputLatency || 0) + (G.ctx.baseLatency || 0) : 0;
+const post = (events) => G && G.node.port.postMessage({ type: 'events', events });
+
+function bsearch(arr, t, f) { let lo = 0, hi = arr.length; while (lo < hi) { const m = (lo + hi) >> 1; if (f(arr[m]) < t) lo = m + 1; else hi = m; } return lo; }
+
+// amplificazione delle velocità: alcuni file usano scale di velocità molto diverse
+// (trascrizioni con mediana 36 invece di 90) e suonerebbero troppo piano
+const velOf = (v) => Math.max(1, Math.min(127, Math.round(v * (P.velGain ?? 1))));
+
+function ccAt(cc, t) {
+  let v = 0;
+  for (const c of song.controls) { if (c.t > t) break; if (c.cc === cc) v = c.v; }
+  return v;
+}
+
+function seek(t, keepPlaying = pl.playing) {
+  t = Math.max(0, Math.min(song.duration, t));
+  if (G) {
+    G.node.port.postMessage({ type: 'clear' });
+    const evs = [];
+    for (let m = LOW; m < LOW + KEYS; m++) if (!live.has(m)) evs.push({ t: 0, type: 'off', k: m });
+    for (const cc of [64, 66, 67]) evs.push({ t: 0, type: 'cc', cc, v: Math.max(ccAt(cc, t), cc === 64 ? livePed.sustain * 127 : 0) });
+    post(evs);
+  }
+  pl.scoreAt = t; pl.vprev = t;
+  pl.ctxAt = G ? G.ctx.currentTime + 0.06 : 0;
+  pl.ni = bsearch(song.notes, t, n => n.start);
+  pl.ci = bsearch(song.controls, t, c => c.t);
+  pl.pending = [];
+  pl.hold = false; pl.waitGroup = null;
+  pl.playing = keepPlaying && !!G;
+  updatePlayBtn();
+}
+
+function setRate(r) {
+  if (pl.playing && G) { const now = G.ctx.currentTime; pl.scoreAt = scoreNow(); pl.ctxAt = now; }
+  pl.rate = r;
+}
+
+let autoPlayTimer = 0;
+let notesHidden = false;      // attesa prima dell'avvio automatico: note cadenti non ancora disegnate
+let startCue = null;          // inizio della prima nota: fino ad allora resta visibile "Starting…" (copre i silenzi iniziali)
+
+function play() {
+  clearTimeout(autoPlayTimer);
+  notesHidden = false;
+  if (!G) return;
+  if (G.ctx.state !== 'running') G.ctx.resume();
+  if (pl.scoreAt >= song.duration - 0.05) pl.scoreAt = 0;
+  seek(pl.scoreAt, true);
+}
+
+function pause() {
+  const t = scoreNow(latency());
+  seek(t, false);
+  if (G) cutTails(G);
+}
+
+// modalità "aspetta": congela l'orologio sull'attacco finché l'esecutore non suona
+// tutte le note del gruppo (accordo = stesso inizio); le note le suoniamo noi dal vivo
+function startHold(hz) {
+  const N = song.notes;
+  while (pl.ni < N.length && !song.tracks[N[pl.ni].ti].on) pl.ni++;   // tracce mute: si saltano
+  if (pl.ni >= N.length || N[pl.ni].start >= hz) return false;
+  const T = N[pl.ni].start;
+  const need = new Set();
+  let i = pl.ni;
+  for (; i < N.length && N[i].start <= T + 0.07; i++)
+    if (song.tracks[N[i].ti].on) need.add(N[i].k);
+  if (!need.size) { pl.ni = i; return false; }
+  pl.hold = true;
+  pl.waitGroup = { need, got: new Set(), end: i, t: T };
+  pl.scoreAt = T; pl.ctxAt = G.ctx.currentTime;   // fermo sull'attacco (vedi scoreNow)
+  if (!pl.waitTip) { pl.waitTip = true; toast('Wait mode: play the notes pulsing on the hit line'); }
+  return true;
+}
+function waitHit(m) {
+  const w = pl.waitGroup;
+  if (!w || !w.need.has(m) || w.got.has(m)) return;
+  w.got.add(m);
+  if (w.got.size >= w.need.size) {
+    pl.ni = w.end;                      // il gruppo è stato suonato: non va riprodotto dal file
+    pl.scoreAt = w.t; pl.ctxAt = G.ctx.currentTime;
+    pl.hold = false; pl.waitGroup = null;
+  }
+}
+
+function schedule() {
+  if (!pl.playing || !G) return;
+  if (pl.hold) return;                                     // tempo congelato su pl.scoreAt
+  const wait = !!UI.wait;
+  const s = scoreNow(), hz = s + (wait ? 0.05 : 0.25) * pl.rate, out = [];
+  const N = song.notes, C = song.controls;
+  while (pl.ni < N.length && N[pl.ni].start < hz) {
+    if (wait) { if (startHold(hz)) break; continue; }
+    const n = N[pl.ni++];
+    if (!song.tracks[n.ti].on) continue;
+    out.push({ t: ctxTime(n.start), type: 'on', k: n.k, v: velOf(n.v) });
+    pl.pending.push({ s: n.end, k: n.k });
+  }
+  while (pl.ci < C.length && C[pl.ci].t < hz) {
+    const c = C[pl.ci++];
+    out.push({ t: ctxTime(c.t), type: 'cc', cc: c.cc, v: c.cc === 64 ? Math.max(c.v, livePed.sustain * 127) : c.v });
+  }
+  if (pl.pending.length) {
+    const keep = [];
+    for (const p of pl.pending) {
+      if (p.s < hz) { if (!live.has(p.k)) out.push({ t: ctxTime(p.s), type: 'off', k: p.k }); }
+      else keep.push(p);
+    }
+    pl.pending = keep;
+  }
+  if (out.length) post(out);
+  const lo = loopMode === 2 ? (ab.a ?? 0) : 0, hi = loopMode === 2 ? ab.b : song.duration;
+  if (hi != null && s > hi) seek(lo, loopMode > 0);
+}
+setInterval(schedule, 30);
+
+// ---------- ingressi live ----------
+const recAdd = (e) => { const t = performance.now() / 1000; if (rec.on) rec.evs.push({ ...e, t: t - rec.t0 }); rbAdd({ ...e, t }); };
+
+// velocity dal vivo: fissa, ricalibrata sull'estensione dell'utente, o così com'è
+function liveVel(v) {
+  if (P.velFixed) return P.velFixed;
+  if (P.velHi > P.velLo && P.velHi > 0) {
+    const n = Math.max(0, Math.min(1, (v - P.velLo) / (P.velHi - P.velLo)));
+    return Math.max(4, Math.round(10 + n * 117));
+  }
+  return v;
+}
+// calibrazione: "suona la nota più piano e la più forte che puoi" → P.velLo / P.velHi
+let velCal = null;
+function startVelCal() {
+  if (velCal) return endVelCal('Calibration cancelled');
+  ensureAudio();
+  velCal = { stage: 1, lo: 0, hi: 0, timer: 0 };
+  $('#velCal').textContent = 'Cancel';
+  toast('Calibration: play your SOFTEST note');
+}
+function velCalStep(v) {
+  clearTimeout(velCal.timer);
+  if (velCal.stage === 1) {
+    velCal.lo = v; velCal.stage = 2;
+    toast('Now play your LOUDEST note');
+    velCal.timer = setTimeout(() => endVelCal('Calibration cancelled: no loud note'), 5000);
+  } else {
+    velCal.hi = Math.max(velCal.hi, v);
+    velCal.timer = setTimeout(() => {
+      P.velLo = velCal.lo; P.velHi = Math.max(velCal.hi, velCal.lo + 8);
+      save(); syncVelUI();
+      endVelCal(`Velocity calibrated: your range ${velCal.lo}–${Math.max(velCal.hi, velCal.lo + 8)} now covers the full dynamics`);
+    }, 1200);
+  }
+}
+function endVelCal(msg) {
+  if (!velCal) return;
+  clearTimeout(velCal.timer); velCal = null;
+  $('#velCal').textContent = 'Calibrate…';
+  syncVelUI();
+  if (msg) toast(msg);
+}
+
+function noteOn(m, v, color = '#f3d27a') {
+  if (m < LOW || m >= LOW + KEYS) return;
+  if (pl.hold) waitHit(m);
+  if (velCal) velCalStep(v);
+  live.set(m, color);
+  v = liveVel(v);                        // velGain (velOf) vale solo per le note del file
+  recAdd({ type: 'on', k: m, v });
+  post([{ t: 0, type: 'on', k: m, v }]);
+  view.flash(m - LOW, v, color, scoreNow(latency()), true);
+  view.flashes[view.flashes.length - 1].live = true;
+}
+function noteOff(m) {
+  if (!live.has(m)) return;
+  live.delete(m);
+  recAdd({ type: 'off', k: m });
+  post([{ t: 0, type: 'off', k: m }]);
+}
+function pedal(name, v) {
+  livePed[name] = v;
+  const cc = { sustain: 64, sost: 66, una: 67 }[name];
+  recAdd({ type: 'cc', cc, v: Math.round(v * 127) });
+  post([{ t: 0, type: 'cc', cc, v: Math.round(v * 127) }]);
+}
+
+// tastiera del computer
+const ROW1 = ['KeyZ', 'KeyS', 'KeyX', 'KeyD', 'KeyC', 'KeyV', 'KeyG', 'KeyB', 'KeyH', 'KeyN', 'KeyJ', 'KeyM', 'Comma', 'KeyL', 'Period', 'Semicolon', 'Slash'];
+const ROW2 = ['KeyQ', 'Digit2', 'KeyW', 'Digit3', 'KeyE', 'KeyR', 'Digit5', 'KeyT', 'Digit6', 'KeyY', 'Digit7', 'KeyU', 'KeyI', 'Digit9', 'KeyO', 'Digit0', 'KeyP', 'BracketLeft', 'Equal', 'BracketRight'];
+let octave = 48, kbVel = 84;
+const held = new Map();
+function codeToNote(code) {
+  let i = ROW1.indexOf(code); if (i >= 0) return octave + i;
+  i = ROW2.indexOf(code); if (i >= 0) return octave + 12 + i;
+  return null;
+}
+// scorciatoie con Alt (Option su Mac): i tasti liberi sono pochi, il resto della tastiera suona
+const ALT_KEYS = {
+  ArrowLeft: () => skip(-5), ArrowRight: () => skip(5),
+  ArrowUp: () => setTempo(+$('#rate').value + 5), ArrowDown: () => setTempo(+$('#rate').value - 5),
+  KeyL: () => $('#btnLoop').click(), KeyA: () => $('#btnA').click(), KeyB: () => $('#btnB').click(),
+  KeyM: () => $('#btnMetro').click(), KeyK: () => setLabels(!UI.labels),
+};
+window.addEventListener('keydown', (e) => {
+  const tg = e.target;
+  if (tg.closest?.('input, select, textarea') && tg.type !== 'range') return;
+  // cursore con il focus: le frecce e Home/Fine lo muovono, non cambiano ottava né dinamica
+  if (tg.type === 'range' && /^(Arrow|Home|End|Page)/.test(e.code)) return;
+  // pulsanti raggiunti con Tab: Invio e Spazio li attivano e basta
+  if ((e.code === 'Enter' || e.code === 'Space') && tg.closest?.('button, a, summary')) return;
+  if (e.code === 'Escape' && closeMenus()) return;
+  if (velCal && e.code === 'Escape') { e.preventDefault(); endVelCal('Calibration cancelled'); return; }
+  if (tg.closest?.('.pop, dialog')) { menuNav(e); return; }
+  if (e.metaKey || e.ctrlKey) return;
+  if (e.altKey) { const f = ALT_KEYS[e.code]; if (f) { e.preventDefault(); if (!e.repeat || e.code.startsWith('Arrow')) f(); } return; }
+  if (e.code === 'Space') { e.preventDefault(); if (!e.repeat) pedal('sustain', 1); return; }
+  if (e.code === 'ShiftLeft') { if (!e.repeat) pedal('una', 1); return; }
+  if (e.code === 'ShiftRight') { if (!e.repeat) pedal('sost', 1); return; }
+  if (e.code === 'ArrowLeft') { octave = Math.max(24, octave - 12); buildKeyLabels(); toast(`Octave: C${octave / 12 - 1}`); return; }
+  if (e.code === 'ArrowRight') { octave = Math.min(84, octave + 12); buildKeyLabels(); toast(`Octave: C${octave / 12 - 1}`); return; }
+  if (e.code === 'ArrowUp') { kbVel = Math.min(127, kbVel + 10); toast(`Dynamics: ${kbVel}`); e.preventDefault(); return; }
+  if (e.code === 'ArrowDown') { kbVel = Math.max(10, kbVel - 10); toast(`Dynamics: ${kbVel}`); e.preventDefault(); return; }
+  if (e.code === 'Enter' && G) { pl.playing ? pause() : play(); return; }
+  if (e.code === 'Escape') { stop(); return; }
+  if (e.code === 'Home') { seek(0); return; }
+  const m = codeToNote(e.code);
+  if (m == null || e.repeat || held.has(e.code)) return;
+  ensureAudio();
+  held.set(e.code, m); noteOn(m, kbVel);
+});
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space') { pedal('sustain', 0); return; }
+  if (e.code === 'ShiftLeft') { pedal('una', 0); return; }
+  if (e.code === 'ShiftRight') { pedal('sost', 0); return; }
+  const m = held.get(e.code);
+  if (m != null) { held.delete(e.code); noteOff(m); }
+});
+window.addEventListener('blur', () => { for (const [c, m] of held) noteOff(m); held.clear(); });
+
+// etichette dei tasti del computer sopra i tasti del piano (seguono l'ottava e la vista)
+const KEY_CHARS = { Comma: ',', Period: '.', Semicolon: ';', Slash: '/', BracketLeft: '[', BracketRight: ']', Equal: '=' };
+let keyChar = (code) => KEY_CHARS[code] ?? code.replace(/^(Key|Digit)/, '');
+navigator.keyboard?.getLayoutMap?.().then((m) => {   // tastiera reale (italiana: ò al posto di ;)
+  keyChar = (code) => (m.get(code) ?? KEY_CHARS[code] ?? code).toUpperCase(); buildKeyLabels();
+}).catch(() => {});
+const kbLayer = document.createElement('div'); kbLayer.className = 'keylabels'; kbLayer.setAttribute('aria-hidden', 'true');
+$('.stage').appendChild(kbLayer);
+let kbLabels = [];                // { k, el, code, pos }
+function buildKeyLabels() {
+  kbLayer.innerHTML = ''; kbLabels = [];
+  const map = new Map();
+  ROW1.slice(0, 12).forEach((c, i) => map.set(octave + i, c));
+  ROW2.forEach((c, i) => map.set(octave + 12 + i, c));   // dove le due file si sovrappongono vince la seconda
+  for (const [m, code] of map) {
+    if (m < LOW || m >= LOW + KEYS) continue;
+    const el = document.createElement('span');
+    el.textContent = keyChar(code);
+    if ([1, 3, 6, 8, 10].includes(m % 12)) el.className = 'b';
+    kbLayer.appendChild(el); kbLabels.push({ k: m - LOW, el, code, pos: '' });
+  }
+}
+function placeKeyLabels() {
+  // larghezza a schermo di un tasto bianco (Z e X sono Do e Re): sotto 9 px le lettere non ci stanno
+  const w0 = kbLabels.find(l => l.code === 'KeyZ'), w1 = kbLabels.find(l => l.code === 'KeyX');
+  if (w0 && w1) {
+    const a = view.keyPoint(w0.k), b = view.keyPoint(w1.k);
+    const tiny = Math.hypot(b[0] - a[0], b[1] - a[1]) < 9;
+    kbLayer.classList.toggle('tiny', tiny);
+    if (tiny) return;
+  }
+  for (const l of kbLabels) {
+    const [x, y] = view.keyPoint(l.k);
+    const pos = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,-50%)`;
+    if (pos !== l.pos) { l.el.style.transform = pos; l.pos = pos; }
+    l.el.classList.toggle('on', held.has(l.code));
+  }
+}
+function setLabels(on) {
+  UI.labels = on; saveUi();
+  kbLayer.hidden = !on; $('#keyLabels').checked = on;
+  if (on && !kbLabels.length) buildKeyLabels();
+}
+
+// mouse / touch sul canvas: un puntatore per dito, così il tocco suona accordi
+// (vale per tutte le viste: lo stesso codice è legato sia al canvas del piano sia a quello della tastiera)
+function bindPointers(el) {
+  const ptrs = new Map();           // pointerId -> nota
+  const ptrPos = (e) => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  // in cattura: gira prima di OrbitControls, che altrimenti prenderebbe due dita sui tasti per una rotazione
+  el.addEventListener('pointerdown', (e) => {
+    if (e.button > 0) return; // destro/centrale: rotazione della vista
+    ensureAudio();
+    const [x, y] = ptrPos(e);
+    const pk = view.hitPedal(x, y);
+    if (pk) { pedal(pk, livePed[pk] > 0.5 ? 0 : 1); return; }
+    const h = view.hitKey(x, y);
+    if (!h) return;
+    if (view.controls) view.controls.enabled = false;
+    try { el.setPointerCapture(e.pointerId); } catch (err) { /* puntatore già rilasciato */ }
+    ptrs.set(e.pointerId, h.m); noteOn(h.m, h.vel);
+  }, true);
+  el.addEventListener('pointermove', (e) => {
+    const [x, y] = ptrPos(e), cur = ptrs.get(e.pointerId);
+    if (cur == null) { if (e.pointerType === 'mouse') el.style.cursor = view.hitKey(x, y) || view.hitPedal(x, y) ? 'pointer' : 'default'; return; }
+    const h = view.hitKey(x, y);
+    if (h && h.m !== cur) { ptrs.set(e.pointerId, h.m); releasePtrNote(ptrs, cur); noteOn(h.m, h.vel); }
+  });
+  const ptrUp = (e) => {
+    const m = ptrs.get(e.pointerId);
+    if (m != null) { ptrs.delete(e.pointerId); releasePtrNote(ptrs, m); }
+    if (!ptrs.size && view.controls) view.controls.enabled = true;
+  };
+  el.addEventListener('pointerup', ptrUp);
+  el.addEventListener('pointercancel', ptrUp);
+}
+// la nota si spegne solo se nessun altro dito la tiene
+function releasePtrNote(ptrs, m) { if (![...ptrs.values()].includes(m)) noteOff(m); }
+
+// Web MIDI: si scelgono i dispositivi e il canale (prima tutti gli ingressi insieme)
+const midi = { acc: null, sel: new Set() };
+function onMidiMsg(ev) {
+  const [st, a, b] = ev.data, ty = st & 0xf0;
+  if (UI.midiCh && ((st & 15) + 1) !== UI.midiCh) return;   // filtro canale
+  ensureAudio();
+  const tr = kbTrans();                                     // tastiera corta: trasposizione d'ottava
+  if (ty === 0x90 && b > 0) noteOn(a + tr, b, '#7fe0c9');
+  else if (ty === 0x80 || ty === 0x90) noteOff(a + tr);
+  else if (ty === 0xb0 && pedFromCC[a]) pedal(pedFromCC[a], b / 127);
+}
+async function midiConnect() {
+  if (!navigator.requestMIDIAccess) { toast('Web MIDI is not supported by this browser'); return; }
+  try {
+    const acc = await navigator.requestMIDIAccess();
+    const first = !midi.acc;
+    midi.acc = acc;
+    if (first) acc.onstatechange = () => { restoreMidiSel(); renderMidiDevs(); bindMidi(); };
+    restoreMidiSel(); renderMidiDevs(); bindMidi();
+    toast(first ? (acc.inputs.size ? 'MIDI: pick the devices and the channel in this menu' : 'No MIDI device found') : 'MIDI devices refreshed');
+  } catch (err) { toast('MIDI access denied'); }
+}
+function restoreMidiSel() {
+  const inputs = [...midi.acc.inputs.values()];
+  if (UI.midiSel) {
+    midi.sel = new Set(inputs.filter(i => UI.midiSel.includes(i.name)).map(i => i.id));
+    if (!midi.sel.size && UI.midiSel.length) midi.sel = new Set(inputs.map(i => i.id));   // nome cambiato: tutto di nuovo
+  } else if (!midi.sel.size) midi.sel = new Set(inputs.map(i => i.id));                   // prima volta: tutto, come prima
+}
+function saveMidiSel() { UI.midiSel = [...midi.acc.inputs.values()].filter(i => midi.sel.has(i.id)).map(i => i.name); saveUi(); }
+function bindMidi() {
+  for (const inp of midi.acc.inputs.values()) inp.onmidimessage = midi.sel.has(inp.id) ? onMidiMsg : null;
+  $('#btnMidiIn').classList.toggle('on', [...midi.acc.inputs.values()].some(i => midi.sel.has(i.id)));
+  $('#midiEmpty').hidden = midi.acc.inputs.size > 0;
+}
+function renderMidiDevs() {
+  const box = $('#midiDevs'); box.innerHTML = '';
+  for (const inp of midi.acc.inputs.values()) {
+    const row = document.createElement('label'); row.className = 'mdev';
+    const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = midi.sel.has(inp.id);
+    cb.onchange = () => { if (cb.checked) midi.sel.add(inp.id); else midi.sel.delete(inp.id); saveMidiSel(); bindMidi(); };
+    const sp = document.createElement('span'); sp.textContent = inp.name || inp.id;
+    row.append(cb, sp); box.appendChild(row);
+  }
+}
+$('#midiCh').innerHTML = '<option value="0">All channels (omni)</option>' +
+  Array.from({ length: 16 }, (_, i) => `<option value="${i + 1}">Channel ${i + 1}</option>`).join('');
+$('#midiCh').value = String(UI.midiCh);
+$('#midiCh').onchange = (e) => { UI.midiCh = Math.max(0, Math.min(16, +e.target.value | 0)); saveUi(); toast(UI.midiCh ? `MIDI: receiving channel ${UI.midiCh} only` : 'MIDI: receiving all channels'); };
+
+// ---------- audio ----------
+let starting = null;
+function ensureAudio() {
+  if (G) { if (G.ctx.state !== 'running') G.ctx.resume(); return Promise.resolve(); }
+  if (starting) return starting;
+  starting = (async () => {
+    const ctx = new AudioContext({ latencyHint: UI.lat === 'balanced' ? 'balanced' : 'interactive' });
+    G = await buildGraph(ctx, P);
+    G.node.port.onmessage = (e) => {
+      if (e.data.type === 'levels') { levels.set(e.data.levels); voices = e.data.active; }
+    };
+    pl.ctxAt = ctx.currentTime;
+    $('#stat').title = `Active voices and pedals · audio at ${(ctx.sampleRate / 1000).toFixed(1)} kHz · latency depends on the device ("Settings → Audio latency")`;
+  })();
+  return starting;
+}
+// cambiare latenza richiede un contesto nuovo: si ricostruisce il grafo e si riprende da dove si era
+function rebuildAudio() {
+  if (!G && starting) { starting.then(rebuildAudio); return; }
+  if (!G) { toast(UI.lat === 'balanced' ? 'Audio latency: balanced' : 'Audio latency: low'); return; }
+  const wasPlaying = pl.playing, t = Math.min(scoreNow(), song.duration);
+  for (const [, m] of [...held]) noteOff(m); held.clear();
+  for (const m of [...live.keys()]) noteOff(m);
+  pl.scoreAt = t; pl.playing = false;
+  const old = G; G = null; starting = null;
+  try { old.ctx.close(); } catch (e) { /* già chiuso */ }
+  ensureAudio().then(() => { seek(t, wasPlaying); }).catch(() => {});
+  toast(UI.lat === 'balanced' ? 'Audio latency: balanced — better for streaming and weak devices' : 'Audio latency: low — best for playing');
+}
+
+let tDesign = 0, tRoom = 0;
+function paramChanged(k) {
+  save();
+  if (k === 'autoPedal' && song) {
+    const n = applyAutoPedal(song);
+    toast(n ? `Auto sustain on (${n} events)` : 'Auto sustain off');
+    seek(scoreNow(), false);   // riparte dal punto attuale con i nuovi pedali
+  }
+  if (!G) return;
+  if (DESIGN_KEYS.includes(k)) {
+    clearTimeout(tDesign);
+    tDesign = setTimeout(() => G.node.port.postMessage({ type: 'design', design: designAll(P, G.ctx.sampleRate) }), 120);
+  }
+  if (MIX_KEYS.includes(k)) applyMix(G, P);
+  if (WK_KEYS.includes(k)) G.node.port.postMessage({ type: 'params', params: workletParams(P) });
+  if (k === 'persp' || k === 'engine') applyMix(G, P);
+  if (k === 'engine' && P.engine === 'hybrid') ensureSamples(G);
+  if (k === 'room' || k === 'persp') { clearTimeout(tRoom); tRoom = setTimeout(() => { G.room.buffer = roomIR(G.ctx, P.room, P.persp); }, 250); }
+}
+
+// ---------- esportazione MIDI dell'esecuzione registrata ----------
+function toggleRec() {
+  rec.on = !rec.on;
+  if (rec.on) rec.t0 = performance.now() / 1000;
+  const btn = $('#btnRec');
+  btn.classList.toggle('on', rec.on);
+  btn.setAttribute('aria-pressed', rec.on);
+  btn.querySelector('span').textContent = rec.on ? 'Stop recording' : 'Record';
+  refreshRecInfo();
+  toast(rec.on ? 'Recording: everything you play is captured' : rec.evs.length ? `Recorded ${rec.evs.length} events: Export → Recording as MIDI saves them` : 'Recording stopped');
+}
+function refreshRecInfo() {
+  const n = rec.evs.filter(e => e.type === 'on').length;
+  $('#btnRecMid').disabled = !rec.evs.length;
+  $('#recInfo').textContent = rec.on ? 'recording…' : n ? `${n} note${n === 1 ? '' : 's'} recorded` : 'record something first';
+}
+function downloadBlob(data, fname) {
+  const url = URL.createObjectURL(new Blob([data], { type: 'audio/midi' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = fname;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+function exportMidi() {
+  if (!rec.evs.length) { toast('Record something first: press Record and play'); return; }
+  const data = writeMidi(rec.evs, { bpm: 120, name: ('Pianoform · ' + songName).slice(0, 60) });
+  downloadBlob(data, (songName + ' - performance').replace(/[^\w\-àèéìòù ]+/gi, '').trim().slice(0, 60) + '.mid');
+  toast('MIDI exported');
+}
+// export retroattivo: tutto quello che hai suonato negli ultimi minuti, anche senza registrare
+function exportRecent() {
+  if (!RB.evs.length) { toast('The buffer is empty: play something first'); return; }
+  const t0 = RB.evs[0].t, tEnd = RB.evs[RB.evs.length - 1].t;
+  const evs = RB.evs.map(e => ({ ...e, t: e.t - t0 }));
+  for (const m of live.keys()) evs.push({ t: tEnd - t0 + 0.05, type: 'off', k: m });   // note ancora tenute
+  const mins = Math.max(1, Math.round((tEnd - t0) / 60));
+  const data = writeMidi(evs, { bpm: 120, name: `Pianoform · last ${mins} min`.slice(0, 60) });
+  downloadBlob(data, `pianoform - last ${mins} min.mid`);
+  toast(`Exported ${RB.evs.length} events (${mins} min)`);
+}
+function refreshBufInfo() {
+  const n = RB.evs.filter(e => e.type === 'on').length;
+  const btn = $('#btnBufMid'); if (!btn) return;
+  btn.disabled = !n;
+  $('#bufInfo').textContent = n ? `${n} notes in the last ${RB_SPAN / 60} minutes` : `always on: keeps the last ${RB_SPAN / 60} minutes`;
+}
+
+// ---------- esportazione WAV ----------
+async function exportWav() {
+  if (busy) return;
+  busy = true;
+  const btn = $('#btnExport'), sr = 48000;
+  btn.disabled = true;
+  progress('wav', 'Rendering WAV', 0);
+  const dur = song.duration / pl.rate + 3;
+  try {
+    const off = new OfflineAudioContext(2, Math.ceil(dur * sr), sr);
+    const events = [];
+    for (const n of song.notes) {
+      if (!song.tracks[n.ti].on) continue;
+      events.push({ t: 0.2 + n.start / pl.rate, type: 'on', k: n.k, v: velOf(n.v) }, { t: 0.2 + n.end / pl.rate, type: 'off', k: n.k });
+    }
+    for (const c of song.controls) events.push({ t: 0.2 + c.t / pl.rate, type: 'cc', cc: c.cc, v: c.v });
+    await buildGraph(off, P, { events });
+    const step = 2;
+    for (let t = step; t < dur; t += step) {
+      off.suspend(t).then(() => { progress('wav', 'Rendering WAV', t / dur); off.resume(); });
+    }
+    const buf = await off.startRendering();
+    const url = URL.createObjectURL(encodeWav(buf));
+    const a = document.createElement('a');
+    a.href = url; a.download = songName.replace(/[^\w\-àèéìòù ]+/gi, '').trim().slice(0, 60) + '.wav';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast('WAV exported');
+  } catch (err) { console.error(err); toast('Export failed: ' + err.message); }
+  progress('wav'); btn.disabled = false; busy = false;
+}
+
+// pillola di avanzamento in basso nella scena: mostra l'ultimo lavoro in corso (campioni, export)
+const tasks = new Map();
+function progress(id, label, f) {
+  if (f == null) tasks.delete(id); else tasks.set(id, { label, f });
+  const el = $('#progress'), last = [...tasks.values()].pop();
+  el.hidden = !last;
+  if (!last) return;
+  el.querySelector('span').textContent = `${last.label} ${Math.round(100 * last.f)}%`;
+  el.querySelector('b').style.width = `${(100 * last.f).toFixed(1)}%`;
+}
+let busy = false;
+
+// ---------- caricamento ----------
+// Il nome mostrato viene dai metadati (nome sequenza MIDI / titolo MusicXML) quando ci sono,
+// così l'interfaccia dice il brano e non il file. Il file resta nel tooltip del titolo.
+function songDisplayName(s, filename) {
+  const stem = filename.replace(/\.(mid|midi|kar|rmi|xml|musicxml|mxl)$/i, '');
+  const title = (s.score?.title || s.title || '').trim();
+  const composer = (s.score?.composer || s.composer || '').trim();
+  if (!title) return stem;
+  return composer ? `${composer} — ${title}` : title;
+}
+
+async function loadFile(file, opts = {}) {
+  try {
+    const buf = await file.arrayBuffer();
+    const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(300, buf.byteLength)));
+    const s = head.startsWith('PK\x03\x04') ? parseMusicXml(await unzipMxl(buf))
+      : /\.xml$|\.musicxml$/i.test(file.name) || head.includes('<score-partwise')
+        ? parseMusicXml(new TextDecoder().decode(buf))
+        : parseMidi(buf);
+    if (!s.notes.length) { toast('The file contains no notes'); return; }
+    s.raw = s.controls.slice();
+    // Molti file usano una scala di velocità più bassa della media (trascrizioni suonate "in piano"):
+    // se la mediana è bassa si amplifica, conservando le differenze relative.
+    if (!velGainUser && s.notes.length > 4) {
+      const vs = s.notes.map((n) => n.v).sort((a, b) => a - b), med = vs[vs.length >> 1];
+      const g = med < 70 ? Math.round(Math.min(2.2, Math.max(1, 70 / med)) * 100) / 100 : 1;
+      if (g !== P.velGain) { P.velGain = g; syncSliders(); }
+      if (med < 70) toast(`Low file velocities (average ${med}): gain ×${g.toFixed(2)}`);
+    }
+    const auto = applyAutoPedal(s);
+    if (auto) toast(`Auto sustain: the file has no pedal data (${auto} events generated)`);
+    song = s;
+    songFile = file.name;
+    const title = opts.title || songDisplayName(s, file.name);
+    songName = opts.composer ? `${opts.composer} — ${title}` : title;
+    pl.playing = false; seek(0, false);
+    refreshSong();
+    if (!opts.noRecent) addRecent(file.name, songName, buf).catch((e) => console.warn('Recenti non salvati:', e));
+    await ensureAudio();
+    clearTimeout(autoPlayTimer);
+    notesHidden = true; autoPlayTimer = setTimeout(play, 2000);
+    startCue = s.notes.find((n) => s.tracks[n.ti].on)?.start ?? null;
+  } catch (err) { console.error(err); toast('Cannot read the file: ' + err.message); }
+}
+
+// ---------- libreria del pubblico dominio ----------
+// Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte]
+const LIB_DIR = './lib/';
+const lib = { cat: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
+const libEl = $('#library'), libList = $('#libList');
+const LIB_ROW_H = 46;
+const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const libDur = (s) => s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
+
+async function libLoad() {
+  if (lib.cat) return;
+  if (!lib.loading) lib.loading = (async () => {
+    let res = await fetch(LIB_DIR + 'catalog.json.gz');
+    if (!res.ok) res = await fetch(LIB_DIR + 'catalog.json');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let text;
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
+    } else text = new TextDecoder().decode(bytes);
+    lib.cat = JSON.parse(text);
+    lib.rows = lib.cat.p.map((p, i) => {
+      const hay = deaccLite(lib.cat.c[p[0]] + ' ' + lib.cat.t[p[1]]);
+      return { p, i, hay };
+    });
+    libApply();
+  })().catch((e) => { lib.loading = null; throw e; });
+  return lib.loading;
+}
+const deaccLite = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function libApply() {
+  if (!lib.cat) return;
+  const toks = deaccLite(lib.q.trim()).split(/\s+/).filter(Boolean);
+  const fmt = lib.fmt;
+  let rows = lib.rows.filter((r) => {
+    const p = r.p;
+    if (fmt === '1' && p[2] < 0) return false;
+    if (fmt === '2' && p[3] < 0) return false;
+    return toks.every((t) => r.hay.includes(t));
+  });
+  const { c, t } = lib.cat;
+  const cmpTitle = (a, b) => t[a.p[1]].localeCompare(t[b.p[1]]) || c[a.p[0]].localeCompare(c[b.p[0]]);
+  if (lib.sort === 't') rows.sort(cmpTitle);
+  else if (lib.sort === 'c') rows.sort((a, b) => c[a.p[0]].localeCompare(c[b.p[0]]) || cmpTitle(a, b));
+  else if (lib.sort === 'r') rows.sort((a, b) => b.p[5] - a.p[5] || cmpTitle(a, b));
+  else if (lib.sort === 'l') rows.sort((a, b) => b.p[4] - a.p[4] || cmpTitle(a, b));
+  lib.view = rows;
+  libList.scrollTop = 0;
+  libRender();
+}
+
+function libRender() {
+  const n = lib.view.length;
+  $('#libCount').textContent = lib.cat ? (n === lib.rows.length ? `${lib.rows.length.toLocaleString()} pieces` : `${n.toLocaleString()} of ${lib.rows.length.toLocaleString()}`) : '';
+  if (!lib.cat) { libList.innerHTML = '<div class="libempty">Loading the catalogue…</div>'; return; }
+  if (!n) { libList.innerHTML = '<div class="libempty">No pieces match.</div>'; return; }
+  const top = libList.scrollTop, h = libList.clientHeight;
+  const start = Math.max(0, Math.floor(top / LIB_ROW_H) - 4), end = Math.min(n, start + Math.ceil(h / LIB_ROW_H) + 8);
+  let html = `<div style="height:${start * LIB_ROW_H}px"></div>`;
+  for (let i = start; i < end; i++) {
+    const { p, i: ri } = lib.view[i];
+    const meta = [];
+    if (libDur(p[4])) meta.push(libDur(p[4]));
+    if (p[5] >= 25) meta.push('★ ' + (p[5] / 10).toFixed(1));
+    meta.push(p[6] ? 'Mutopia' : 'PDMX');
+    html += `<button class="librow${ri === lib.active ? ' cur' : ''}${ri === lib.loadingRow ? ' load' : ''}" data-r="${ri}" role="listitem">
+      <span class="lt">${esc(lib.cat.t[p[1]])}</span>
+      <span class="lm"><b>${esc(lib.cat.c[p[0]])}</b><span>${meta.join(' · ')}</span>
+      ${p[2] >= 0 ? '<span class="lfmt">MIDI</span>' : ''}${p[3] >= 0 ? '<span class="lfmt">XML</span>' : ''}</span>
+    </button>`;
+  }
+  html += `<div style="height:${(n - end) * LIB_ROW_H}px"></div>`;
+  libList.innerHTML = html;
+}
+
+async function libPlay(ri) {
+  const row = lib.rows[ri], p = row.p;
+  let fi = p[2];
+  if (lib.fmt === '2' || fi < 0) fi = p[3];
+  if (fi < 0) return;
+  const fn = lib.cat.f[fi];
+  lib.loadingRow = ri; libRender();
+  try {
+    const res = await fetch(LIB_DIR + encodeURIComponent(fn));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    lib.active = ri; lib.loadingRow = -1;
+    libEl.close();
+    await loadFile(new File([blob], fn), { composer: lib.cat.c[p[0]], title: lib.cat.t[p[1]] });
+  } catch (e) {
+    lib.loadingRow = -1; libRender();
+    toast('Cannot download the piece: ' + e.message);
+  }
+}
+
+let libRenderQ = 0;
+libList.addEventListener('scroll', () => {
+  if (libRenderQ) return;
+  libRenderQ = requestAnimationFrame(() => { libRenderQ = 0; libRender(); });
+});
+libList.addEventListener('click', (e) => {
+  const b = e.target.closest('.librow');
+  if (b) libPlay(+b.dataset.r);
+});
+let libSearchT = 0;
+$('#libSearch').addEventListener('input', (e) => {
+  clearTimeout(libSearchT);
+  libSearchT = setTimeout(() => { lib.q = e.target.value; libApply(); }, 140);
+});
+$('#libFmt').onchange = (e) => { lib.fmt = e.target.value; libApply(); };
+$('#libSort').onchange = (e) => { lib.sort = e.target.value; libApply(); };
+async function openLibrary() {
+  libEl.showModal();
+  if (!lib.cat) {
+    libRender();
+    try { await libLoad(); } catch (e) { libList.innerHTML = '<div class="libempty">The catalogue could not be loaded (offline?).</div>'; }
+  }
+  $('#libSearch').focus();
+}
+libEl.querySelector('[data-close]').onclick = () => libEl.close();
+libEl.addEventListener('click', (e) => { if (e.target === libEl) libEl.close(); });
+
+// ---------- brani recenti (IndexedDB, solo in questo browser) ----------
+const RECENT_MAX = 8, RECENT_BYTES = 6e6;
+let dbP = null;
+const recentDb = () => dbP || (dbP = new Promise((res, rej) => {
+  const r = indexedDB.open('pianoform', 1);
+  r.onupgradeneeded = () => r.result.createObjectStore('recent', { keyPath: 'name' });
+  r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+}));
+async function recentTx(mode, fn) {
+  const db = await recentDb();
+  return new Promise((res, rej) => {
+    const tx = db.transaction('recent', mode), req = fn(tx.objectStore('recent'));
+    tx.oncomplete = () => res(req?.result); tx.onerror = () => rej(tx.error);
+  });
+}
+async function addRecent(name, title, data) {
+  if (data.byteLength > RECENT_BYTES) return;
+  await recentTx('readwrite', (st) => st.put({ name, title, data, t: Date.now() }));
+  const all = (await recentTx('readonly', (st) => st.getAll())).sort((a, b) => b.t - a.t);
+  if (all.length > RECENT_MAX) await recentTx('readwrite', (st) => { for (const r of all.slice(RECENT_MAX)) st.delete(r.name); });
+}
+async function renderRecent() {
+  let list = [];
+  try { list = (await recentTx('readonly', (st) => st.getAll())).sort((a, b) => b.t - a.t); } catch (e) { /* IndexedDB non disponibile */ }
+  const box = $('#recent'); box.innerHTML = '';
+  for (const r of list) {
+    const b = document.createElement('button'); b.className = 'mi'; b.setAttribute('role', 'menuitem');
+    b.textContent = r.title;
+    const sm = document.createElement('small'); sm.textContent = r.name; b.appendChild(sm);
+    b.title = r.title;
+    b.onclick = async () => { await ensureAudio(); loadFile(new File([r.data], r.name)); };
+    box.appendChild(b);
+  }
+  $('#recentHead').hidden = $('#btnRecentClear').hidden = !list.length;
+}
+$('#btnRecentClear').onclick = () => recentTx('readwrite', (st) => st.clear()).then(() => toast('Recent list cleared')).catch(() => {});
+
+// Applica il pedale di sostenuto automatico quando il file non ne contiene i dati
+function applyAutoPedal(s) {
+  const raw = s.raw || s.controls;
+  const haPedale = raw.some((c) => c.cc === 64);
+  if (haPedale || !(P.autoPedal ?? 1) || s.notes.length < 4) { s.controls = raw.slice(); return 0; }
+  const evs = autoPedal(s.notes);
+  s.controls = [...raw, ...evs].sort((a, b) => a.t - b.t);
+  return evs.length;
+}
+
+// Titolo lungo: invece dell'ellissi il testo scorre avanti e indietro dentro la sua riga.
+function fitSongTitle() {
+  const el = $('#songTitle'), wrap = el.parentElement;
+  el.classList.remove('scrolling');
+  el.style.removeProperty('--shift');
+  el.style.removeProperty('--dur');
+  const over = el.scrollWidth - wrap.clientWidth;
+  if (over > 2) {
+    el.style.setProperty('--shift', `${-over}px`);
+    el.style.setProperty('--dur', `${Math.max(7, Math.min(40, 6 + over / 22)).toFixed(1)}s`);
+    el.classList.add('scrolling');
+  }
+}
+
+function refreshSong() {
+  $('#songTitle').textContent = songName;
+  $('#songTitle').title = songFile || songName;
+  const notes = `${song.notes.length} notes`;
+  const tracks = `${song.tracks.length} track${song.tracks.length === 1 ? '' : 's'}`;
+  $('#songMeta').textContent = `${notes} · ${tracks} · ${fmt(song.duration)}`;
+  requestAnimationFrame(fitSongTitle);
+  $('#tDur').textContent = fmt(song.duration / pl.rate);
+  score.setSong(song);
+  ab.a = ab.b = null;                       // cambia il brano: la sezione A-B non ha più senso
+  if (loopMode === 2) loopMode = 0;
+  refreshAB();
+  const box = $('#tracks'); box.innerHTML = '';
+  song.tracks.forEach((t, i) => {
+    const row = document.createElement('label'); row.className = 'track';
+    row.innerHTML = `<input type="checkbox" ${t.on ? 'checked' : ''}><i style="background:${t.color}"></i><span></span><em>${t.count}</em>`;
+    row.querySelector('span').textContent = t.name;
+    row.querySelector('input').onchange = (e) => { t.on = e.target.checked; };
+    const pick = document.createElement('input'); pick.type = 'color'; pick.value = t.color; pick.className = 'tc';
+    pick.oninput = (e) => { t.color = e.target.value; row.querySelector('i').style.background = t.color; };
+    row.appendChild(pick);
+    box.appendChild(row);
+  });
+}
+
+const fmt = (s) => { s = Math.max(0, s); return `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`; };
+let toastT = 0;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2200); }
+
+// ---------- interfaccia ----------
+const SLIDERS = [
+  ['Sound', [
+    ['volume', 'Volume', 0, 1.5, 0.01, v => Math.round(v * 100) + '%'],
+    ['hardness', 'Hammer hardness', 0.3, 3, 0.01, v => v.toFixed(2) + '×'],
+    ['velCurve', 'Velocity curve', 0.5, 1.8, 0.01, v => v.toFixed(2)],
+    ['body', 'Bass body (hybrid)', 1, 10, 0.1, v => Math.round(v * 100) + '%'],
+    ['velGain', 'File velocity', 0.5, 2.5, 0.05, v => '×' + v.toFixed(2)],
+    ['autoPedal', 'Auto sustain', 0, 1, 1, v => v ? 'on (if the file has none)' : 'off'],
+    ['knock', 'Mechanical noise', 0, 1.5, 0.01, v => Math.round(v * 100) + '%'],
+    ['pedNoise', 'Pedal noise', 0, 2, 0.05, v => v < 0.005 ? 'off' : v.toFixed(2) + '×'],
+    ['relNoise', 'Release noise', 0, 2, 0.05, v => v < 0.005 ? 'off' : v.toFixed(2) + '×'],
+  ]],
+  ['Strings', [
+    ['inharm', 'Inharmonicity (stiffness)', 0, 3, 0.01, v => v.toFixed(2) + '×'],
+    ['detune', 'Unison detuning', 0, 12, 0.1, v => v.toFixed(1) + ' ¢'],
+    ['sustain', 'Sustain length', 0.3, 2, 0.01, v => v.toFixed(2) + '×'],
+    ['bright', 'Brightness', 0.3, 2.5, 0.01, v => v.toFixed(2) + '×'],
+    ['damper', 'Damper strength', 0.2, 2, 0.01, v => v.toFixed(2) + '×'],
+    ['symp', 'Sympathetic resonance', 0, 1.5, 0.01, v => Math.round(v * 100) + '%'],
+    ['polar', 'Second polarization', 0, 2.5, 0.01, v => Math.round(v * 100) + '%'],
+    ['prompt', 'Prompt decay', 0.2, 1.5, 0.01, v => v.toFixed(2) + '×'],
+    ['after', 'Aftersound length', 0.5, 2, 0.01, v => v.toFixed(2) + '×'],
+    ['tuneJitter', 'Chord blend', 0, 3, 0.05, v => v.toFixed(2) + ' ¢'],
+    ['phantom', 'Longitudinal partials', 0, 3, 0.01, v => Math.round(v * 100) + '%'],
+    ['duplex', 'Duplex / aliquots', 0, 3, 0.01, v => Math.round(v * 100) + '%'],
+  ]],
+  ['Tuning', [
+    ['a4', 'Pitch A₄', 415, 466, 0.5, v => v.toFixed(1) + ' Hz'],
+    ['stretch', 'Stretch tuning', 0, 2, 0.01, v => v.toFixed(2) + '×'],
+  ]],
+  ['Room', [
+    ['soundboard', 'Soundboard', 0, 1, 0.01, v => Math.round(v * 100) + '%'],
+    ['reverb', 'Reverb', 0, 1, 0.01, v => Math.round(v * 100) + '%'],
+    ['room', 'Room size (T60)', 0.5, 6, 0.1, v => v.toFixed(1) + ' s'],
+    ['width', 'Stereo width', 0, 12, 0.1, v => v.toFixed(1) + ' dB'],
+    ['bass', 'Bass weight (<90 Hz)', 0, 24, 0.5, v => '+' + v.toFixed(1) + ' dB'],
+    ['presence', 'Presence (4 kHz)', -2, 10, 0.1, v => v.toFixed(1) + ' dB'],
+    ['maxVoices', 'Max polyphony', 16, 88, 1, v => v + ' voices'],
+  ]],
+];
+
+function buildPanel() {
+  const root = $('#controls'); root.innerHTML = '';
+  const sel = $('#preset'); sel.innerHTML = '<option value="">— custom —</option>' + Object.keys(PRESETS).map(k => `<option>${k}</option>`).join('');
+  sel.onchange = () => {
+    if (!sel.value) return;
+    const keep = { volume: P.volume, maxVoices: P.maxVoices, velGain: P.velGain };
+    const name = sel.value;
+    setAll({ ...DEFAULTS, ...PRESETS[name], ...keep });
+    sel.value = name;
+    toast('Preset: ' + name);
+  };
+  for (const [title, list] of SLIDERS) {
+    const sec = document.createElement('details');
+    sec.dataset.sec = title;
+    sec.innerHTML = `<summary><h3>${title}</h3></summary>`;
+    for (const [k, label, min, max, step, f] of list) {
+      const row = document.createElement('div'); row.className = 'ctl';
+      const tag = PHYS_ONLY.has(k) ? '<i class="phys" title="Physical model only: no effect on the Hybrid engine">– physical</i>'
+        : PHYS_RES.has(k) ? '<i class="phys" title="Physical model; in the Hybrid engine it only changes the sympathetic string resonance">– physical*</i>' : '';
+      if (tag) row.classList.add('physrow');
+      row.innerHTML = `<label><span>${label}${tag}</span><output></output></label><input type="range" min="${min}" max="${max}" step="${step}" data-k="${k}" aria-label="${label}">`;
+      const inp = row.querySelector('input'), out = row.querySelector('output');
+      inp.value = P[k]; out.textContent = f(+P[k]);
+      inp.oninput = () => { P[k] = +inp.value; out.textContent = f(P[k]); $('#preset').value = ''; if (k === 'velGain') velGainUser = true; paramChanged(k); };
+      inp.ondblclick = () => { P[k] = DEFAULTS[k]; inp.value = P[k]; out.textContent = f(P[k]); paramChanged(k); };
+      row._f = f;
+      sec.appendChild(row);
+    }
+    root.appendChild(sec);
+  }
+  // temperamento: un selettore in fondo alla sezione Accordatura
+  const accSec = root.querySelector('[data-sec=Tuning]');
+  if (accSec) {
+    const row = document.createElement('div'); row.className = 'ctl';
+    const ts = document.createElement('select'); ts.id = 'temper'; ts.setAttribute('aria-label', 'Temperament');
+    row.innerHTML = '<label><span>Temperament</span></label>';
+    ts.innerHTML = Object.entries(TEMPERAMENTS).map(([k, v]) => `<option value="${k}">${v.label}</option>`).join('');
+    if (!(P.temper in TEMPERAMENTS)) P.temper = 'equabile';
+    ts.value = P.temper;
+    ts.onchange = () => { P.temper = ts.value; $('#preset').value = ''; paramChanged('temper'); toast('Temperament: ' + TEMPERAMENTS[ts.value].label); };
+    row.appendChild(ts);
+    accSec.appendChild(row);
+  }
+  // motore: campioni + risonanze fisiche, oppure solo modello fisico
+  const sndSec = root.querySelector('[data-sec=Sound]');
+  if (sndSec) {
+    const row = document.createElement('div'); row.className = 'ctl';
+    row.innerHTML = '<label><span>Sound engine</span></label>';
+    const es = document.createElement('select'); es.id = 'engine'; es.setAttribute('aria-label', 'Sound engine');
+    es.innerHTML = '<option value="hybrid">Hybrid (samples + physical resonance)</option><option value="physical">Physical model</option>';
+    es.value = P.engine === 'physical' ? 'physical' : 'hybrid';
+    es.onchange = () => {
+      const old = P.engine; P.engine = es.value;
+      if (P.reverb === ENGINE_REVERB[old]) { P.reverb = ENGINE_REVERB[P.engine]; syncSliders(); paramChanged('reverb'); }
+      paramChanged('engine'); engineUi(); toast('Sound engine: ' + es.selectedOptions[0].text); };
+    row.appendChild(es);
+    const note = document.createElement('p'); note.className = 'physnote';
+    note.innerHTML = '<i class="phys">physical</i> = Physical model only · <i class="phys">physical*</i> = in Hybrid it only changes the string resonance';
+    row.appendChild(note);
+    sndSec.querySelector('summary').after(row);
+    // latenza audio: "bassa" per suonare, "bilanciata" per dispositivi deboli; cambiare ricostruisce il contesto
+    const latRow = document.createElement('div'); latRow.className = 'ctl';
+    latRow.innerHTML = '<label><span>Audio latency</span><output id="latOut"></output></label>' +
+      '<select id="latSel"><option value="low">Low (best for playing)</option><option value="balanced">Balanced (smoother, lighter on devices)</option></select>';
+    sndSec.appendChild(latRow);
+    $('#latSel').value = UI.lat;
+    const latLabel = () => { $('#latOut').textContent = UI.lat === 'balanced' ? 'smoother' : '≈ immediate'; };
+    latLabel();
+    $('#latSel').onchange = (e) => { UI.lat = e.target.value === 'balanced' ? 'balanced' : 'low'; saveUi(); latLabel(); rebuildAudio(); };
+    // dinamica dal vivo: preset di tocco, calibrazione sulla mano dell'esecutore, velocity fissa
+    const dynRow = document.createElement('div'); dynRow.className = 'ctl dynrow';
+    dynRow.innerHTML = `<label><span>Live velocity</span><output id="velOut"></output></label>
+      <div class="prow">
+        <button type="button" class="btn sm" id="velLight">Light</button>
+        <button type="button" class="btn sm" id="velMed">Medium</button>
+        <button type="button" class="btn sm" id="velHeavy">Heavy</button>
+        <button type="button" class="btn sm" id="velCal">Calibrate…</button>
+        <button type="button" class="btn sm" id="velCalReset" hidden>Reset calibration</button>
+      </div>
+      <label class="chk"><input id="velFixedChk" type="checkbox"> Fixed velocity (ignore touch)</label>
+      <div class="ctl" id="velFixedRow" hidden><label><span>Velocity</span><output id="velFixedOut"></output></label><input id="velFixedV" type="range" min="16" max="127" step="1" value="96" aria-label="Fixed velocity"></div>`;
+    sndSec.appendChild(dynRow);
+    $('#velLight').onclick = () => setTouch(0.68);
+    $('#velMed').onclick = () => setTouch(1.0);
+    $('#velHeavy').onclick = () => setTouch(1.45);
+    $('#velCal').onclick = startVelCal;
+    $('#velCalReset').onclick = () => { P.velLo = 0; P.velHi = 0; save(); syncVelUI(); toast('Calibration cleared'); };
+    $('#velFixedChk').onchange = (e) => { P.velFixed = e.target.checked ? Math.round(+$('#velFixedV').value || 96) : 0; save(); syncVelUI(); };
+    $('#velFixedV').oninput = (e) => { if (P.velFixed) { P.velFixed = Math.round(+e.target.value); save(); syncVelUI(); } };
+    syncVelUI();
+  }
+  // prospettiva d'ascolto: un selettore in testa alla sezione Sala
+  const roomSec = root.querySelector('[data-sec=Room]');
+  if (roomSec) {
+    const row = document.createElement('div'); row.className = 'ctl';
+    row.innerHTML = '<label><span>Listening position</span></label>';
+    const ps = document.createElement('select'); ps.id = 'persp'; ps.setAttribute('aria-label', 'Listening position');
+    ps.innerHTML = '<option value="player">Pianist (at the bench)</option><option value="hall">Audience (in the hall, ~5 m)</option>';
+    ps.value = P.persp === 'hall' ? 'hall' : 'player';
+    ps.onchange = () => { P.persp = ps.value; $('#preset').value = ''; paramChanged('persp'); toast('Listening position: ' + ps.selectedOptions[0].text); };
+    row.appendChild(ps);
+    roomSec.querySelector('summary').after(row);
+  }
+  // sezioni a fisarmonica: lo stato aperto/chiuso resta tra una visita e l'altra
+  for (const d of document.querySelectorAll('.pbody details[data-sec]')) {
+    d.open = !!UI.open[d.dataset.sec];
+    d.ontoggle = () => { UI.open[d.dataset.sec] = d.open; saveUi(); };
+  }
+  engineUi();
+}
+// sostituisce l'intera configurazione (preset, reset, confronto A/B) e la applica al motore
+function setAll(np) {
+  const oldAuto = P.autoPedal ?? 1;
+  P = { ...np, prefV: P.prefV };
+  syncSliders();
+  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'room', 'persp']) paramChanged(k);
+  if ((P.autoPedal ?? 1) !== oldAuto) paramChanged('autoPedal');
+  $('#preset').value = '';
+}
+function syncSliders() {
+  document.querySelectorAll('#controls .ctl').forEach(row => {
+    const inp = row.querySelector('input'), out = row.querySelector('output');
+    if (!inp || !out || !inp.dataset.k) return;   // righe speciali (temperamento, latenza, dinamica) senza cursore
+    inp.value = P[inp.dataset.k]; out.textContent = row._f(+P[inp.dataset.k]);
+  });
+  const ts = $('#temper'); if (ts) ts.value = P.temper in TEMPERAMENTS ? P.temper : 'equabile';
+  const ps = $('#persp'); if (ps) ps.value = P.persp === 'hall' ? 'hall' : 'player';
+  const es = $('#engine'); if (es) es.value = P.engine === 'physical' ? 'physical' : 'hybrid';
+  $('#loud').checked = !!P.loud;
+  syncVelUI();
+  engineUi();
+}
+// preset di tocco: la curva di velocity, che agisce sia sul martelletto sia sugli strati dei campioni
+function setTouch(g) {
+  P.velCurve = g; $('#preset').value = '';
+  syncSliders(); paramChanged('velCurve');
+  toast(`Touch: ${g < 1 ? 'light' : g > 1 ? 'heavy' : 'medium'} (${g.toFixed(2)})`);
+}
+function syncVelUI() {
+  const cal = P.velHi > P.velLo && P.velHi > 0;
+  const near = (a) => Math.abs((P.velCurve ?? 1) - a) < 0.03;
+  $('#velLight')?.classList.toggle('on', near(0.68));
+  $('#velMed')?.classList.toggle('on', near(1.0));
+  $('#velHeavy')?.classList.toggle('on', near(1.45));
+  const out = $('#velOut'); if (out) out.textContent = velCal ? 'calibrating…' : cal ? `calibrated ${P.velLo}–${P.velHi}` : 'raw';
+  const rst = $('#velCalReset'); if (rst) rst.hidden = !cal;
+  const fx = $('#velFixedChk'); if (fx) fx.checked = !!P.velFixed;
+  const row = $('#velFixedRow'); if (row) row.hidden = !P.velFixed;
+  if (P.velFixed) { const s = $('#velFixedV'), o = $('#velFixedOut'); if (s) s.value = Math.max(16, Math.min(127, P.velFixed)); if (o) o.textContent = P.velFixed; }
+}
+// col motore ibrido le voci solo fisiche restano regolabili ma attenuate
+function engineUi() {
+  $('#controls')?.classList.toggle('hybrid', P.engine !== 'physical');
+  pianoView?.setEngine(P.engine); keysView?.setEngine(P.engine);
+}
+
+function updatePlayBtn() { $('#btnPlay').classList.toggle('playing', pl.playing); $('#btnPlay').title = pl.playing ? 'Pause (Enter)' : 'Play (Enter)'; wakeSync(); }
+
+// schermo sempre acceso mentre il brano suona
+let wake = null, wakeBusy = false;
+async function wakeSync() {
+  if (!navigator.wakeLock || wakeBusy) return;
+  const want = pl.playing && document.visibilityState === 'visible';
+  if (want === !!wake) return;
+  wakeBusy = true;
+  try {
+    if (want) { wake = await navigator.wakeLock.request('screen'); wake.onrelease = () => { wake = null; }; }
+    else { const w = wake; wake = null; await w.release(); }
+  } catch (e) { /* negato (batteria scarica, pagina non attiva) */ }
+  wakeBusy = false;
+  if (want !== (pl.playing && document.visibilityState === 'visible')) wakeSync();
+}
+document.addEventListener('visibilitychange', wakeSync);
+
+$('#btnPlay').onclick = async () => { await ensureAudio(); pl.playing ? pause() : play(); };
+function stop() { clearTimeout(autoPlayTimer); notesHidden = false; seek(0, false); if (G) cutTails(G); }
+const skip = async (d) => { await ensureAudio(); seek(scoreNow(latency()) + d); };
+$('#btnStop').onclick = stop;
+$('#btnStart').onclick = () => seek(0);
+$('#btnBack').onclick = () => skip(-5);
+$('#btnFwd').onclick = () => skip(5);
+// loop a tre stati: spento → tutto il brano → sezione A-B (se definita)
+function refreshAB() {
+  $('#btnLoop').classList.toggle('on', loopMode > 0);
+  $('#btnLoop').setAttribute('aria-pressed', loopMode > 0);
+  $('#btnA').classList.toggle('on', ab.a != null);
+  $('#btnB').classList.toggle('on', ab.b != null);
+  $('#btnA').title = ab.a == null ? 'Set point A (loop from here)' : 'A: ' + fmt(ab.a) + ' (click to move)';
+  $('#btnB').title = ab.b == null ? 'Set point B (loop up to here)' : 'B: ' + fmt(ab.b) + ' (click to move)';
+  // segni A/B e sezione sulla barra di avanzamento
+  const d = song.duration || 1, fa = ab.a != null ? ab.a / d : 0, fb = ab.b != null ? ab.b / d : 0;
+  $('#markA').hidden = ab.a == null; $('#markA').style.setProperty('--x', fa);
+  $('#markB').hidden = ab.b == null; $('#markB').style.setProperty('--x', fb);
+  const band = $('.abband');
+  band.hidden = ab.a == null || ab.b == null;
+  band.style.setProperty('--a', fa); band.style.setProperty('--b', fb);
+  band.style.opacity = loopMode === 2 ? 1 : 0.45;
+}
+$('#btnLoop').onclick = () => {
+  const modes = ab.a != null && ab.b != null ? [0, 1, 2] : [0, 1];
+  loopMode = modes[(modes.indexOf(loopMode) + 1) % modes.length];
+  refreshAB();
+  toast(loopMode === 0 ? 'Loop off' : loopMode === 1 ? 'Looping the whole piece' : `Looping section: ${fmt(ab.a)} – ${fmt(ab.b)}`);
+};
+$('#btnA').onclick = () => { const t = scoreNow(latency()); ab.a = t; if (ab.b != null && ab.b <= ab.a) ab.b = null; if (loopMode === 2 && ab.b == null) loopMode = 1; seek(t, pl.playing); refreshAB(); toast(`Point A: ${fmt(t)}`); };
+$('#btnB').onclick = () => {
+  const t = scoreNow(latency());
+  if (ab.a == null || t <= ab.a) { toast('Point B: set A first, then stop later'); return; }
+  ab.b = t; loopMode = 2; refreshAB(); toast(`Looping A–B section: ${fmt(ab.a)} – ${fmt(t)}`);
+};
+// metronomo: click a lookahead, accento sul primo movimento
+function metroTick(t, accent) {
+  const ctx = G.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'triangle'; o.frequency.value = accent ? 1568 : 1046;
+  g.gain.setValueAtTime(accent ? 0.14 : 0.09, t);
+  g.gain.exponentialRampToValueAtTime(0.0008, t + 0.038);
+  o.connect(g); g.connect(G.master);
+  o.start(t); o.stop(t + 0.05);
+}
+$('#btnMetro').onclick = async () => {
+  metro.on = !metro.on; metro.next = 0; metro.beat = 0;
+  $('#btnMetro').classList.toggle('on', metro.on);
+  $('#btnMetro').setAttribute('aria-pressed', metro.on);
+  $('.tp').classList.toggle('metro', metro.on);
+  if (metro.on) await ensureAudio();
+  toast(metro.on ? `Metronome: ${metro.bpm} bpm, accent on beat 1` : 'Metronome off');
+};
+$('#metroBpm').oninput = (e) => { metro.bpm = Math.max(40, Math.min(208, +e.target.value || 120)); };
+// modalità aspetta: il brano trattiene l'attacco finché non suoni le note giuste
+function refreshWait() {
+  const b = $('#btnWait');
+  b.classList.toggle('on', !!UI.wait);
+  b.setAttribute('aria-pressed', !!UI.wait);
+  b.title = UI.wait ? 'Wait: the piece stops until you play the right notes' : 'Wait for my notes (learn mode)';
+}
+$('#btnWait').onclick = () => {
+  UI.wait = !UI.wait; saveUi();
+  if (!UI.wait && pl.hold) { pl.hold = false; pl.ctxAt = G ? G.ctx.currentTime : 0; }   // riparte subito
+  if (UI.wait) pl.waitTip = false;
+  refreshWait();
+  toast(UI.wait ? 'Wait mode: the piece stops and waits for your notes' : 'Wait mode off');
+};
+$('#btnRec').onclick = () => { ensureAudio(); toggleRec(); };
+$('#btnRecMid').onclick = exportMidi;
+$('#btnBufMid').onclick = exportRecent;
+$('#btnScore').onclick = (e) => { scoreShown = document.body.classList.toggle('score-on'); e.currentTarget.classList.toggle('on', scoreShown); };
+$('#btnLink').onclick = async () => {
+  const o = {};
+  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'velGain', 'autoPedal', 'room', 'velFixed', 'velLo', 'velHi']) if (P[k] !== DEFAULTS[k]) o[k] = P[k];
+  if (ab.a != null && ab.b != null) o.ab = [+ab.a.toFixed(2), +ab.b.toFixed(2)];
+  const p = btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_');
+  history.replaceState(null, '', location.pathname + location.search + '#p=' + p);
+  try { await navigator.clipboard.writeText(location.href); toast('Link copied: it contains the instrument setup'); }
+  catch { toast('Link is in the address bar: share it from there'); }
+};
+$('#btnLibrary').onclick = openLibrary;
+$('#btnOpen').onclick = () => $('#file').click();
+$('#file').onchange = (e) => { const f = e.target.files[0]; if (f) loadFile(f); e.target.value = ''; };
+$('#btnMidiScan').onclick = midiConnect;
+$('#btnExport').onclick = exportWav;
+$('#btnPanel').onclick = () => document.body.classList.toggle('panel-open');
+$('#btnClose').onclick = () => document.body.classList.remove('panel-open');
+
+// il clic del mouse non lascia il focus sui pulsanti: Spazio e Invio restano pedale e play
+document.addEventListener('mousedown', (e) => { if (e.target.closest('button')) e.preventDefault(); });
+
+// menu a tendina dell'header
+function closeMenus() {
+  let n = 0;
+  for (const m of document.querySelectorAll('.menu')) {
+    const pop = m.querySelector('.pop');
+    if (!pop.hidden) { pop.hidden = true; m.firstElementChild.setAttribute('aria-expanded', 'false'); n++; }
+  }
+  return n > 0;
+}
+for (const m of document.querySelectorAll('.menu')) {
+  const b = m.firstElementChild, pop = m.querySelector('.pop');
+  b.onclick = async (e) => {
+    const open = pop.hidden;
+    closeMenus();
+    if (!open) return;
+    if (m.id === 'menuOpen') await renderRecent();
+    if (m.id === 'menuMidi' && midi.acc) { renderMidiDevs(); $('#midiEmpty').hidden = midi.acc.inputs.size > 0; }
+    pop.hidden = false; b.setAttribute('aria-expanded', 'true');
+    // dentro lo schermo: su telefono il menu può stare a sinistra
+    pop.style.left = pop.style.right = '';
+    const r = pop.getBoundingClientRect();
+    if (r.left < 8) { pop.style.left = '0'; pop.style.right = 'auto'; }
+    else if (r.right > innerWidth - 8) { pop.style.right = '0'; pop.style.left = 'auto'; }
+    if (e.detail === 0) pop.querySelector('.mi:not([disabled])')?.focus();   // aperto da tastiera
+  };
+  pop.addEventListener('click', (e) => {
+    if (!e.target.closest('.mi:not([disabled])')) return;
+    const kb = pop.contains(document.activeElement);   // scelto da tastiera: il focus torna al pulsante del menu
+    closeMenus();
+    if (kb) b.focus();
+  });
+}
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('.menu')) closeMenus(); });
+// frecce dentro un menu aperto da tastiera
+function menuNav(e) {
+  const pop = e.target.closest('.pop');
+  if (!pop || !/^Arrow(Up|Down)$/.test(e.code)) return;
+  e.preventDefault();
+  const items = [...pop.querySelectorAll('.mi:not([disabled])')], i = items.indexOf(e.target);
+  items[(i + (e.code === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+}
+
+// aiuto in una finestra a parte
+const help = $('#help');
+$('#btnHelp').onclick = () => help.showModal();
+help.querySelector('[data-close]').onclick = () => help.close();
+help.addEventListener('click', (e) => { if (e.target === help) help.close(); });   // clic sullo sfondo
+
+// schermo intero
+if (document.fullscreenEnabled) {
+  $('#btnFull').hidden = false;
+  $('#btnFull').onclick = () => document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {});
+  document.addEventListener('fullscreenchange', () => {
+    const on = !!document.fullscreenElement;
+    document.body.classList.toggle('full', on);
+    $('#btnFull').title = on ? 'Exit full screen' : 'Full screen';
+  });
+}
+
+// tempo di riproduzione
+function setTempo(pct) {
+  pct = Math.max(25, Math.min(200, Math.round(pct)));
+  $('#rate').value = pct; $('#rateOut').textContent = pct + '%';
+  setRate(pct / 100);
+  toast(`Tempo: ${pct}%`);
+}
+
+// tempo totale ↔ tempo restante
+$('#tDur').onclick = () => { UI.remain = !UI.remain; saveUi(); $('#tDur').title = UI.remain ? 'Show total time' : 'Show remaining time'; };
+
+// etichette dei tasti
+$('#keyLabels').onchange = (e) => setLabels(e.target.checked);
+
+// due configurazioni da confrontare: ⇄ passa dall'una all'altra (la seconda nasce copia della prima)
+let Palt = null, slot = 'A';
+$('#btnSwap').onclick = () => {
+  const cur = P, first = !Palt;
+  setAll({ ...(Palt || cur), volume: cur.volume });
+  Palt = cur; slot = slot === 'A' ? 'B' : 'A';
+  $('#slot').textContent = 'Setup ' + slot;
+  toast(first ? 'Setup B: a copy of A. Change it, then ⇄ to compare' : `Setup ${slot}`);
+};
+$('#btnReset').onclick = () => {
+  setAll({ ...DEFAULTS, volume: P.volume });
+  velGainUser = false;
+  toast('All settings back to default');
+};
+const seekEl = $('#seek');
+let seeking = false;
+seekEl.oninput = () => { seeking = true; $('#tNow').textContent = fmt(+seekEl.value * song.duration / pl.rate); };
+seekEl.onchange = () => { seeking = false; seek(+seekEl.value * song.duration); };
+$('#loud').checked = !!P.loud;
+$('#loud').onchange = (e) => { P.loud = e.target.checked ? 1 : 0; paramChanged('loud'); };
+$('#rate').oninput = (e) => { setRate(+e.target.value / 100); $('#rateOut').textContent = e.target.value + '%'; $('#tDur').textContent = fmt(song.duration / pl.rate); };
+$('#speed').oninput = (e) => { view.speed = +e.target.value; if (keysView) keysView.speed = +e.target.value; };
+$('#cam').oninput = (e) => { view.camH = +e.target.value; view.layout(); };
+$('#look').oninput = (e) => { view.lookahead = +e.target.value; if (keysView) keysView.lookahead = +e.target.value; };
+$('#lid').onchange = (e) => view.setLid?.(e.target.value);
+$('#quality').onchange = (e) => view.setQuality?.(e.target.value);
+// vista: gran coda (3D/2D) o tastiera piatta (leggera sulla GPU); tastiera fisica corta 61/76
+$('#viewMode').value = UI.view;
+$('#viewMode').onchange = (e) => setViewMode(e.target.value);
+$('#btnView').onclick = () => setViewMode(UI.view === 'keys' ? 'piano' : 'keys');
+function syncViewBtn() {
+  const b = $('#btnView'), keys = UI.view === 'keys';
+  b.classList.toggle('on', keys); b.setAttribute('aria-pressed', keys);
+  b.title = keys ? 'Grand piano view' : '2D keyboard view';
+}
+syncViewBtn();
+$('#kbSize').value = String(UI.kb.size);
+$('#kbSize').onchange = (e) => { UI.kb.size = +e.target.value; UI.kb.shift = 0; saveUi(); refreshKb(); };
+$('#kbShift').oninput = (e) => { UI.kb.shift = +e.target.value; saveUi(); refreshKb(); };
+function refreshKb() {
+  const w = kbWindow();
+  $('#kbShiftRow').hidden = !w;
+  $('#kbShift').value = UI.kb.shift;
+  $('#kbShiftOut').textContent = w ? `${noteName(w[0])}–${noteName(w[1])}` : 'all 88 keys';
+  const hint = $('#kbHint');
+  if (hint) hint.textContent = w ? `Keys outside ${noteName(w[0])}–${noteName(w[1])} are dimmed; the MIDI keyboard is transposed by ${UI.kb.shift > 0 ? '+' : ''}${UI.kb.shift} octave${UI.kb.shift === 1 || UI.kb.shift === -1 ? '' : 's'}.` : 'Full 88-key range: no highlight, no transposition.';
+}
+refreshKb();
+
+window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('drag'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('drag'); });
+window.addEventListener('drop', (e) => {
+  e.preventDefault(); document.body.classList.remove('drag');
+  const f = [...e.dataTransfer.files].find(f => /\.(mid|midi|kar|rmi|xml|musicxml|mxl)$/i.test(f.name));
+  if (f) loadFile(f);
+});
+
+$('#enter').onclick = async () => {
+  $('#splash').classList.add('busy');
+  await ensureAudio();
+  $('#splash').classList.add('gone');
+  setTimeout(() => $('#splash').remove(), 900);
+};
+
+// ---------- spettro ----------
+const spec = $('#spectrum'), sg = spec.getContext('2d');
+let fbuf = null;
+function drawSpectrum() {
+  if (!G || !document.body.classList.contains('panel-open')) return;
+  const w = spec.clientWidth, h = spec.clientHeight, dpr = Math.min(2, devicePixelRatio || 1);
+  if (spec.width !== w * dpr) { spec.width = w * dpr; spec.height = h * dpr; }
+  sg.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const an = G.analyser; fbuf = fbuf || new Float32Array(an.frequencyBinCount);
+  an.getFloatFrequencyData(fbuf);
+  sg.clearRect(0, 0, w, h);
+  const nyq = G.ctx.sampleRate / 2, bars = 96;
+  const gr = sg.createLinearGradient(0, h, 0, 0); gr.addColorStop(0, '#6b4f1d'); gr.addColorStop(1, '#f4d58d');
+  sg.fillStyle = gr;
+  for (let i = 0; i < bars; i++) {
+    const f0 = 30 * Math.pow(16000 / 30, i / bars), f1 = 30 * Math.pow(16000 / 30, (i + 1) / bars);
+    const b0 = Math.floor(f0 / nyq * fbuf.length), b1 = Math.max(b0 + 1, Math.floor(f1 / nyq * fbuf.length));
+    let m = -140; for (let b = b0; b < b1; b++) m = Math.max(m, fbuf[b]);
+    const v = Math.max(0, (m + 100) / 80);
+    sg.fillRect(i * w / bars + 0.5, h - v * h, w / bars - 1, v * h);
+  }
+}
+
+// ---------- ciclo di disegno ----------
+const keys = new Uint8Array(KEYS), keyColor = new Array(KEYS), dampOpen = new Float32Array(KEYS);
+let pedLast = '';
+let last = performance.now();
+function smooth(e0, e1, x) { const t = Math.min(1, Math.max(0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t); }
+function frame(now) {
+  const dt = (now - last) / 1000; last = now;
+  const t = scoreNow(latency());
+  if (metro.on && G && G.ctx.state === 'running') {
+    const ct = G.ctx.currentTime;
+    if (metro.next < ct) { metro.next = ct + 0.05; metro.beat = 0; }
+    while (metro.next < ct + 0.3) { metroTick(metro.next, metro.beat % 4 === 0); metro.beat++; metro.next += 60 / metro.bpm; }
+  }
+  if (scoreShown) score.draw(t);
+  // note della partitura attive al tempo visivo
+  keys.fill(0); keyColor.fill(null);
+  const N = song.notes;
+  const idle = !pl.playing && pl.scoreAt === 0;   // fermo all'inizio (avvio o stop): niente note del brano
+  let i = bsearch(N, t - song.maxDur, n => n.start);
+  for (; !idle && i < N.length && N[i].start <= t; i++) {
+    const n = N[i];
+    if (n.end > t && song.tracks[n.ti].on) { keys[n.k - LOW] = 1; keyColor[n.k - LOW] = song.tracks[n.ti].color; }
+  }
+  // lampi d'attacco
+  if (pl.playing && t > pl.vprev) {
+    let j = bsearch(N, pl.vprev, n => n.start);
+    for (; j < N.length && N[j].start <= t; j++) if (song.tracks[N[j].ti].on) view.flash(N[j].k - LOW, N[j].v, song.tracks[N[j].ti].color, N[j].start);
+  }
+  pl.vprev = t;
+  for (const [m, c] of live) { keys[m - LOW] = 1; keyColor[m - LOW] = c; }
+  const ped = pl.playing || pl.scoreAt > 0
+    ? { sustain: Math.max(livePed.sustain, ccAtFast(64, t) / 127), sost: Math.max(livePed.sost, ccAtFast(66, t) / 127), una: Math.max(livePed.una, ccAtFast(67, t) / 127) }
+    : { ...livePed };
+  const sostSet = ped.sost > 0.5;
+  for (let k = 0; k < KEYS; k++) {
+    const hasD = k + LOW <= 88;
+    dampOpen[k] = !hasD ? 0 : (keys[k] || (sostSet && keys[k])) ? 1 : smooth(0.22, 0.72, ped.sustain);
+  }
+  // i lampi live usano il tempo visivo corrente
+  for (const f of view.flashes) if (f.live) { f.t = t; f.live = false; }
+  // tempo del brano fermo (stop, pausa, aspetta): i lampi devono comunque spegnersi
+  if (!pl.playing || pl.hold) for (const f of view.flashes) f.t -= dt;
+  const pedOn = [ped.sustain > 0.5, ped.sost > 0.5, ped.una > 0.5].map(Number).join('');
+  if (pedOn !== pedLast) {
+    pedLast = pedOn;
+    const spie = document.querySelectorAll('#pedState i');
+    spie.forEach((el, i) => el.classList.toggle('on', pedOn[i] === '1'));
+  }
+  if (startCue != null) {
+    const on = notesHidden || (pl.playing && t < startCue);
+    if (!on) startCue = null;
+    $('#starting').hidden = !on;
+  }
+  view.draw({
+    now: t, dt, song: notesHidden || idle ? null : song, keys, keyColor, levels, dampOpen, pedals: ped,
+    wait: pl.hold && pl.waitGroup ? pl.waitGroup.need : null,   // note attese in modalità aspetta
+    win: kbWindow(),                                            // estensione fisica di una tastiera corta
+  });
+  if (!kbLayer.hidden) placeKeyLabels();
+  if (!seeking) {
+    seekEl.value = song.duration ? t / song.duration : 0;
+    seekEl.style.setProperty('--p', `${(seekEl.value * 100).toFixed(2)}%`);
+    setText($('#tNow'), fmt(t / pl.rate));
+  }
+  setText($('#tDur'), UI.remain ? '−' + fmt((song.duration - Math.min(t, song.duration)) / pl.rate) : fmt(song.duration / pl.rate));
+  setText($('#voices'), `${voices} voice${voices === 1 ? '' : 's'}`);
+  setText($('#lat'), G ? `${Math.round(latency() * 1000)} ms` : '—');
+  // caricamento dei campioni del motore ibrido
+  if (smpProgress.total) {
+    if (smpProgress.done < smpProgress.total) progress('smp', 'Loading piano samples', smpProgress.done / smpProgress.total);
+    else { smpProgress.total = 0; progress('smp'); }
+  } else if (tasks.has('smp')) progress('smp');
+  drawSpectrum();
+  requestAnimationFrame(frame);
+}
+const setText = (el, s) => { if (el.textContent !== s) el.textContent = s; };
+// pedali della partitura: ricerca binaria per tipo
+let ccIdx = null, ccSong = null;
+function ccAtFast(cc, t) {
+  if (ccSong !== song) { ccSong = song; ccIdx = { 64: [], 66: [], 67: [] }; for (const c of song.controls) ccIdx[c.cc].push(c); }
+  const a = ccIdx[cc]; const i = bsearch(a, t + 1e-9, c => c.t) - 1;
+  return i >= 0 ? a[i].v : 0;
+}
+
+window.addEventListener('resize', () => { view.resize(); fitSongTitle(); });
+buildPanel();
+refreshSong();
+refreshWait();
+refreshBufInfo();
+setLabels(UI.labels);
+if (UI.remain) $('#tDur').title = 'Show total time';
+if (pendingAb && Number.isFinite(pendingAb[0]) && Number.isFinite(pendingAb[1])) { ab.a = pendingAb[0]; ab.b = pendingAb[1]; loopMode = 2; refreshAB(); }
+if (urlCfg) { syncSliders(); toast('Setup loaded from shared link'); }
+// PWA: installabile e utilizzabile offline (solo su origine sicura)
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+  // Il top-level await sopra (vista 3D) può far scattare 'load' prima di questo punto.
+  const reg = () => navigator.serviceWorker.register('./sw.js').catch(() => {});
+  if (document.readyState === 'complete') reg(); else window.addEventListener('load', reg);
+}
+document.fonts?.ready.then(() => { view.resize(); fitSongTitle(); });
+view.resize();
+requestAnimationFrame(frame);
+updatePlayBtn();

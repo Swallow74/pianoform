@@ -1,0 +1,9 @@
+.DS_Store
+node_modules/
+test/out/
+.opencode/
+midi/
+dist/
+
+# libreria pubblicabile costruita da midi/ (in deploy tramite ITEMS)
+/lib/
