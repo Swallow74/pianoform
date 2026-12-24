@@ -53,6 +53,9 @@ export const DEFAULTS = {
   soundboard: 0.85,
   reverb: 0.25,   // default del motore ibrido (scelto all'ascolto); il fisico ha il suo, vedi ENGINE_REVERB
   room: 1.6,
+  hall: '',       // sala calcolata (halls.js: concert, salon, chapel, cistern); '' = la sala semplice di sempre
+  seat: 1,        // posto d'ascolto nella sala calcolata (0 = accanto al piano … 3 = il più lontano)
+  hallMix: 1,     // 1 = rapporto fisico tra suono diretto e riflesso
   width: 6,       // ampiezza stereo nel corpo (dB), 120-1500 Hz
   bass: 0,       // peso dei bassi (dB, mensola a 90 Hz): 0 = naturale; ~24 = media 50-100 Hz del video "simulazione fisica" (fondamentali piene)
   presence: 0,    // presenza a 4 kHz (dB): spenta, alzarla rende udibile un crepitio d'attacco

@@ -47,6 +47,7 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/model.js` | progetto fisico delle corde: tempi di decadimento, inarmonicità, perdita in funzione della frequenza, scordatura, temperamenti storici, parametri di default e preset |
 | `js/piano-worklet.js` | motore audio (AudioWorklet): corde, martelletto, smorzatori, pedali, risonanza simpatica, rumori di rilascio, limitatore, allargamento stereo |
 | `js/audio.js` | grafo: corde → tre tavole misurate + diretto → sala → master → limitatore |
+| `js/halls.js` | quattro sale calcolate × quattro posti (Settings → Room → Hall): sorgenti immagine per le prime riflessioni, coda dalla teoria statistica (Eyring, Barron); rapporto diretto/riverbero dato dal calcolo. Default: la sala semplice di `audio.js` |
 | `js/midi.js` | parser MIDI (formato 0/1/2), normalizzazione delle velocità e scrittore SMF per l'export delle esecuzioni |
 | `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi e dinamiche |
 | `js/score.js` | spartito scorrevole sincronizzato: due righi, note attive in colore, clic = seek |

@@ -1,12 +1,12 @@
 // Service worker Pianoform: l'app è statica senza CDN, si può installare e usare offline.
 // Strategia: core pre-cachato all'installazione; per il resto cache-first con
 // riempimento silenzioso dalla rete; navigazione: rete quando c'è, cache se offline.
-const CACHE = 'pianoform-v81';
+const CACHE = 'pianoform-v82';
 
 const CORE = [
   './', './index.html', './css/style.css?v=68', './css/fonts.css', './manifest.webmanifest',
   './fonts/cormorant-garamond.woff2', './fonts/cormorant-garamond-italic.woff2', './fonts/inter.woff2',
-  './js/main.js?v=76', './js/model.js?v=61', './js/piano-worklet.js?v=61', './js/audio.js?v=64',
+  './js/main.js?v=77', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=61', './js/audio.js?v=65',
   './js/midi.js?v=63', './js/xml.js?v=64', './js/demo.js?v=59', './js/renderer.js?v=61',
   './js/renderer3d.js?v=62', './js/keys.js?v=2', './js/score.js?v=61',
   './js/vendor/three.module.min.js', './js/vendor/midi-file.js',

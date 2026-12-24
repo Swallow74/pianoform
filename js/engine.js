@@ -6,12 +6,12 @@
 //   await p.setParams({ temper: 'werckmeister', a4: 430 });   // ridisegna le corde
 //
 // Il grafo (corde → tavola → sala → limitatore) è già collegato a ctx.destination.
-import { buildGraph, applyMix, workletParams, roomIR, ensureSamples, cutTails } from './audio.js?v=64';
-import { DEFAULTS, designAll } from './model.js?v=61';
+import { buildGraph, applyMix, workletParams, roomBuffer, ensureSamples, cutTails } from './audio.js?v=65';
+import { DEFAULTS, designAll } from './model.js?v=62';
 
 const DESIGN_KEYS = ['a4', 'temper', 'persp', 'stretch', 'inharm', 'detune', 'hardness', 'sustain', 'bright',
   'damper', 'phantom', 'duplex', 'polar', 'prompt', 'after', 'tuneJitter'];
-const MIX_KEYS = ['soundboard', 'reverb', 'width', 'presence', 'bass', 'volume', 'loud'];
+const MIX_KEYS = ['soundboard', 'reverb', 'width', 'presence', 'bass', 'volume', 'loud', 'hall', 'seat', 'hallMix'];
 
 export { DEFAULTS };
 
@@ -41,13 +41,13 @@ export class Pianoform {
       this.g.node.port.postMessage({ type: 'design', design: designAll(this.P, this.ctx.sampleRate) });
     if (ks.some(k => MIX_KEYS.includes(k))) applyMix(this.g, this.P);
     if (ks.includes('persp') || ks.includes('engine')) applyMix(this.g, this.P);
-    if (ks.some(k => ['room', 'persp'].includes(k))) this.g.room.buffer = roomIR(this.ctx, this.P.room, this.P.persp);
+    if (ks.some(k => ['room', 'persp', 'hall', 'seat'].includes(k))) this.g.room.buffer = roomBuffer(this.ctx, this.P);
     if (ks.includes('engine') && this.P.engine === 'hybrid') ensureSamples(this.g);
     this.g.node.port.postMessage({ type: 'params', params: workletParams(this.P) });
   }
 
   dispose() {
-    for (const n of [this.g.node, this.g.sbGain, this.g.direct, this.g.smp, this.g.room, this.g.wet, this.g.dry,
+    for (const n of [this.g.node, this.g.sbGain, this.g.direct, this.g.smp, this.g.room, this.g.tone, this.g.wet, this.g.dry, this.g.far,
       this.g.master, this.g.gate, this.g.width, this.g.presence, this.g.bass, this.g.loud, this.g.analyser]) n.disconnect();
     try { this.g.node.port.close(); } catch { /* già chiuso */ }
   }

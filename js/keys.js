@@ -7,7 +7,7 @@
 // L'interfaccia è la stessa delle viste piano (flash/keyPoint/hitKey/hitPedal/draw),
 // così main.js non fa differenza tra le tre.
 
-import { LOW, KEYS } from './model.js?v=61';
+import { LOW, KEYS } from './model.js?v=62';
 
 const isBlack = (m) => [1, 3, 6, 8, 10].includes(m % 12);
 const BOFF = { 1: -0.22, 3: 0.22, 6: -0.28, 8: 0, 10: 0.28 };

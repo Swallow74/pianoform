@@ -1,5 +1,6 @@
-import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } from './model.js?v=61';
-import { buildGraph, applyMix, workletParams, roomIR, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=64';
+import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } from './model.js?v=62';
+import { HALLS, hallInfo } from './halls.js?v=1';
+import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=65';
 import { parseMidi, TRACK_COLORS, autoPedal, writeMidi } from './midi.js?v=63';
 import { parseMusicXml, unzipMxl } from './xml.js?v=64';
 import { bachPrelude } from './demo.js?v=59';
@@ -12,7 +13,8 @@ const $ = (s) => document.querySelector(s);
 // vecchi non vanno a mascherare la taratura nuova (le vecchie restano in 'physis-piano-v1'/'v3', 'pianoform-piano-v1'/'v2'/'v3'/'v4'/'v5'/'v6')
 const STORE = 'pianoform-piano-v7';
 const DESIGN_KEYS = ['a4', 'temper', 'persp', 'stretch', 'inharm', 'detune', 'hardness', 'sustain', 'bright', 'damper', 'phantom', 'duplex', 'polar', 'prompt', 'after', 'tuneJitter'];
-const MIX_KEYS = ['soundboard', 'reverb', 'width', 'presence', 'bass', 'volume', 'loud'];
+const MIX_KEYS = ['soundboard', 'reverb', 'width', 'presence', 'bass', 'volume', 'loud', 'hallMix'];
+const ROOM_KEYS = ['room', 'persp', 'hall', 'seat'];
 const WK_KEYS = ['knock', 'pedNoise', 'relNoise', 'symp', 'velCurve', 'maxVoices', 'engine', 'damper', 'body'];
 // voci che non toccano le note campionate del motore ibrido (agiscono solo sul modello fisico)
 const PHYS_ONLY = new Set(['hardness', 'knock', 'relNoise', 'inharm', 'detune', 'bright', 'polar', 'prompt', 'tuneJitter', 'phantom', 'duplex']);
@@ -569,7 +571,7 @@ function paramChanged(k) {
   if (WK_KEYS.includes(k)) G.node.port.postMessage({ type: 'params', params: workletParams(P) });
   if (k === 'persp' || k === 'engine') applyMix(G, P);
   if (k === 'engine' && P.engine === 'hybrid') ensureSamples(G);
-  if (k === 'room' || k === 'persp') { clearTimeout(tRoom); tRoom = setTimeout(() => { G.room.buffer = roomIR(G.ctx, P.room, P.persp); }, 250); }
+  if (ROOM_KEYS.includes(k)) { clearTimeout(tRoom); tRoom = setTimeout(() => { G.room.buffer = roomBuffer(G.ctx, P); applyMix(G, P); }, 250); }
 }
 
 // ---------- esportazione MIDI dell'esecuzione registrata ----------
@@ -626,7 +628,8 @@ async function exportWav() {
   const btn = $('#btnExport'), sr = 48000;
   btn.disabled = true;
   progress('wav', 'Rendering WAV', 0);
-  const dur = song.duration / pl.rate + 3;
+  const hall = hallInfo(P.hall, P.seat);
+  const dur = song.duration / pl.rate + (hall ? Math.min(9, 1 + Math.max(...hall.t60)) : 3);   // le sale lunghe si spengono per intero
   try {
     const off = new OfflineAudioContext(2, Math.ceil(dur * sr), sr);
     const events = [];
@@ -954,6 +957,7 @@ const SLIDERS = [
   ]],
   ['Room', [
     ['soundboard', 'Soundboard', 0, 1, 0.01, v => Math.round(v * 100) + '%'],
+    ['hallMix', 'Hall sound', 0, 1.5, 0.01, v => Math.round(v * 100) + '%'],
     ['reverb', 'Reverb', 0, 1, 0.01, v => Math.round(v * 100) + '%'],
     ['room', 'Room size (T60)', 0.5, 6, 0.1, v => v.toFixed(1) + ' s'],
     ['width', 'Stereo width', 0, 12, 0.1, v => v.toFixed(1) + ' dB'],
@@ -1064,7 +1068,15 @@ function buildPanel() {
     ps.value = P.persp === 'hall' ? 'hall' : 'player';
     ps.onchange = () => { P.persp = ps.value; $('#preset').value = ''; paramChanged('persp'); toast('Listening position: ' + ps.selectedOptions[0].text); };
     row.appendChild(ps);
-    roomSec.querySelector('summary').after(row);
+    // sala calcolata e posto d'ascolto
+    const hr = document.createElement('div'), sr = document.createElement('div'); hr.className = sr.className = 'ctl';
+    hr.innerHTML = '<label><span>Hall</span><output id="hallOut"></output></label><select id="hall" aria-label="Hall"><option value="">Simple room</option>' +
+      Object.entries(HALLS).map(([id, h]) => `<option value="${id}">${h.name}</option>`).join('') + '</select>';
+    sr.innerHTML = '<label><span>Seat</span><output id="seatOut"></output></label><select id="seat" aria-label="Seat"></select>';
+    roomSec.querySelector('summary').after(hr, sr, row);
+    $('#hall').onchange = (e) => { P.hall = e.target.value; $('#preset').value = ''; hallUi(); paramChanged('hall'); toast('Hall: ' + e.target.selectedOptions[0].text); };
+    $('#seat').onchange = (e) => { P.seat = +e.target.value; $('#preset').value = ''; hallUi(); paramChanged('seat'); toast('Seat: ' + e.target.selectedOptions[0].text); };
+    hallUi();
   }
   // sezioni a fisarmonica: lo stato aperto/chiuso resta tra una visita e l'altra
   for (const d of document.querySelectorAll('.pbody details[data-sec]')) {
@@ -1073,12 +1085,24 @@ function buildPanel() {
   }
   engineUi();
 }
+// con una sala calcolata spariscono i comandi della sala semplice, e viceversa
+function hallUi() {
+  const I = hallInfo(P.hall, P.seat), sel = $('#seat'); if (!sel) return;
+  $('#hall').value = I ? P.hall : '';
+  sel.innerHTML = I ? I.h.seats.map((s, i) => `<option value="${i}">${s[0]}</option>`).join('') : '';
+  if (I) sel.value = P.seat;
+  $('#hallOut').textContent = I ? I.t60[3].toFixed(1) + ' s' : '';
+  $('#seatOut').textContent = I ? I.r.toFixed(0) + ' m' : '';
+  const show = (el, on) => { const row = el?.closest('.ctl'); if (row) row.hidden = !on; };
+  show(sel, I); show($('#controls [data-k=hallMix]'), I);
+  for (const q of ['#persp', '#controls [data-k=reverb]', '#controls [data-k=room]', '#controls [data-k=width]']) show($(q), !I);
+}
 // sostituisce l'intera configurazione (preset, reset, confronto A/B) e la applica al motore
 function setAll(np) {
   const oldAuto = P.autoPedal ?? 1;
   P = { ...np, prefV: P.prefV };
   syncSliders();
-  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'room', 'persp']) paramChanged(k);
+  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, ...ROOM_KEYS]) paramChanged(k);
   if ((P.autoPedal ?? 1) !== oldAuto) paramChanged('autoPedal');
   $('#preset').value = '';
 }
@@ -1090,6 +1114,7 @@ function syncSliders() {
   });
   const ts = $('#temper'); if (ts) ts.value = P.temper in TEMPERAMENTS ? P.temper : 'equabile';
   const ps = $('#persp'); if (ps) ps.value = P.persp === 'hall' ? 'hall' : 'player';
+  hallUi();
   const es = $('#engine'); if (es) es.value = P.engine === 'physical' ? 'physical' : 'hybrid';
   $('#loud').checked = !!P.loud;
   syncVelUI();
@@ -1211,7 +1236,7 @@ $('#btnBufMid').onclick = exportRecent;
 $('#btnScore').onclick = (e) => { scoreShown = document.body.classList.toggle('score-on'); e.currentTarget.classList.toggle('on', scoreShown); };
 $('#btnLink').onclick = async () => {
   const o = {};
-  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'velGain', 'autoPedal', 'room', 'velFixed', 'velLo', 'velHi']) if (P[k] !== DEFAULTS[k]) o[k] = P[k];
+  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'velGain', 'autoPedal', 'room', 'hall', 'seat', 'velFixed', 'velLo', 'velHi']) if (P[k] !== DEFAULTS[k]) o[k] = P[k];
   if (ab.a != null && ab.b != null) o.ab = [+ab.a.toFixed(2), +ab.b.toFixed(2)];
   const p = btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_');
   history.replaceState(null, '', location.pathname + location.search + '#p=' + p);

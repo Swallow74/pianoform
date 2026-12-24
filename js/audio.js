@@ -1,5 +1,6 @@
 // Grafo audio: corde (worklet) -> tavola armonica (modi) -> sala (riverbero) -> limitatore.
-import { designAll } from './model.js?v=61';
+import { designAll } from './model.js?v=62';
+import { hallIR, hallInfo } from './halls.js?v=1';
 
 const WORKLET = new URL('./piano-worklet.js?v=61', import.meta.url);
 
@@ -85,6 +86,14 @@ export function roomIR(ctx, secs = 2.6, persp = 'player') {
   return buf;
 }
 
+// Risposta della sala scelta: quella calcolata (halls.js) oppure la sala semplice.
+export function roomBuffer(ctx, P) {
+  if (!hallInfo(P.hall, P.seat)) return roomIR(ctx, P.room, P.persp);
+  const ch = hallIR(ctx.sampleRate, P.hall, P.seat), buf = ctx.createBuffer(2, ch[0].length, ctx.sampleRate);
+  ch.forEach((d, i) => buf.copyToChannel(d, i));
+  return buf;
+}
+
 function normalize(d, target) {
   let e = 0;
   for (let i = 0; i < d.length; i++) e += d[i] * d[i];
@@ -118,7 +127,7 @@ export async function buildGraph(ctx, P, extra = {}) {
   }
   const bus = new GainNode(ctx);
   const room = new ConvolverNode(ctx, { disableNormalization: true });
-  room.buffer = extra.roomIR || roomIR(ctx, P.room, P.persp);
+  room.buffer = extra.roomIR || roomBuffer(ctx, P);
   const wet = new GainNode(ctx), dry = new GainNode(ctx), master = new GainNode(ctx), gate = new GainNode(ctx);
   const width = new AudioWorkletNode(ctx, 'pianoform-width', {
     numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [2], channelCount: 2, channelCountMode: 'explicit',
@@ -145,11 +154,14 @@ export async function buildGraph(ctx, P, extra = {}) {
   const rad = new BiquadFilterNode(ctx, { type: 'highpass', frequency: 28, Q: Math.SQRT1_2 });
   bus.connect(rad).connect(bass);
   bass.connect(dry).connect(master);
+  // sale calcolate: da lontano il piano è stretto, una parte del diretto passa in mono (altrimenti a zero)
+  const far = new GainNode(ctx, { gain: 0, channelCount: 1, channelCountMode: 'explicit' });
+  bass.connect(far).connect(master);
   // coda scura: sopra ~1 kHz la sala assorbe, i medi non si impastano
   const tone = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: 1000, Q: 0.5 });
   bass.connect(room).connect(tone).connect(wet).connect(master);
   master.connect(gate).connect(width).connect(presence).connect(loud).connect(comp).connect(analyser).connect(ctx.destination);
-  const g = { ctx, node, sb, sbGain, direct, smp, room, wet, dry, master, gate, width, presence, bass, loud, analyser, design };
+  const g = { ctx, node, sb, sbGain, direct, smp, room, tone, wet, dry, far, master, gate, width, presence, bass, loud, analyser, design };
   applyMix(g, P);
   if (samples) g.smpReady = Promise.resolve();
   else if (P.engine === 'hybrid') ensureSamples(g);
@@ -298,11 +310,17 @@ export function applyMix(g, P) {
   const t = g.ctx.currentTime;
   g.sbGain.gain.setTargetAtTime(1.1 * P.soundboard, t, 0.03);
   g.direct.gain.setTargetAtTime(0.5 * (1 - P.soundboard) + 0.12, t, 0.03);
-  g.wet.gain.setTargetAtTime(P.reverb * 1.4, t, 0.03);
-  g.dry.gain.setTargetAtTime(1 - P.reverb * 0.35, t, 0.03);
+  // sala calcolata: diretto e riflesso nel rapporto fisico, a potenza totale costante; l'assorbimento degli
+  // acuti è già nella risposta, quindi niente passa-basso sulla coda
+  const H = hallInfo(P.hall, P.seat), a = P.hallMix ?? 1;
+  const dry = H ? 1 / Math.sqrt(1 + H.energy * a * a) : 1 - P.reverb * 0.35, near = H ? Math.max(0.35, H.width) : 1;
+  g.wet.gain.setTargetAtTime(H ? dry * a : P.reverb * 1.4, t, 0.03);
+  g.dry.gain.setTargetAtTime(dry * near, t, 0.03);
+  g.far.gain.setTargetAtTime(dry * (1 - near), t, 0.03);
+  g.tone.frequency.setTargetAtTime(H ? 20000 : 1000, t, 0.03);
   // allargamento solo sul modello fisico (corde quasi mono): i campioni sono già una coppia stereo spaziata,
   // alzare il laterale li porta in controfase (correlazione L/R −0,64 nei bassi a 6 dB)
-  g.width.parameters.get('amount').setTargetAtTime(P.engine === 'physical' ? (P.width ?? 6) : 0, t, 0.03);
+  g.width.parameters.get('amount').setTargetAtTime(P.engine === 'physical' && !H ? (P.width ?? 6) : 0, t, 0.03);
   g.presence.gain.setTargetAtTime(P.presence ?? 0, t, 0.03);
   g.bass.gain.setTargetAtTime(P.bass ?? 0, t, 0.03);
   const on = !!P.loud; // leggera (2:1 da -30 dB, ginocchio largo): alza i pianissimo senza appiattire i forte
