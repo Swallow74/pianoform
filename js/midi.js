@@ -5,6 +5,9 @@ import { gridOf, isMetric } from './beats.js?v=1';
 
 export const TRACK_COLORS = ['#e8b14c', '#5fc4d6', '#e5738a', '#9b8cf2', '#7fd18b', '#f08a4b', '#d9d27a', '#6aa0f7'];
 
+// midi-file decodifica i testi byte per byte (latin1): se i byte sono UTF-8 valido si rileggono come tale
+const utf8 = (s) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(s, (c) => c.charCodeAt(0))); } catch { return s; } };
+
 export function parseMidi(buffer) {
   const b = new Uint8Array(buffer);
   const id = (p) => String.fromCharCode(b[p], b[p + 1], b[p + 2], b[p + 3]);
@@ -28,7 +31,7 @@ export function parseMidi(buffer) {
 
   const evs = []; // {tick, ord, tr, kind, ...}
   const names = [], sigs = [];
-  const txt = (s) => s.trim() || null;   // midi-file decodifica i testi byte per byte (latin1)
+  const txt = (s) => utf8(s).trim() || null;
   let title = null, copyright = null;
   let ord = 0;
   mf.tracks.forEach((track, t) => {
@@ -44,7 +47,7 @@ export function parseMidi(buffer) {
       else if (e.type === 'timeSignature' && e.numerator > 0 && e.denominator > 0) sigs.push({ tick, num: e.numerator, den: e.denominator });
       else if (e.type === 'keySignature' && Math.abs(e.key) <= 7) evs.push({ tick, ord: ord++, kind: 'key', fifths: e.key });
       else if (e.type === 'trackName' || e.type === 'instrumentName') {
-        if (!names[t]) names[t] = e.text.trim();
+        if (!names[t]) names[t] = txt(e.text);
         if (e.type === 'trackName' && t === 0 && title == null) title = txt(e.text); // nome della sequenza
       } else if (e.type === 'copyrightNotice' && copyright == null) copyright = txt(e.text);
       else if (e.type === 'endOfTrack') break;

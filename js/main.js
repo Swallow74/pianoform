@@ -796,7 +796,7 @@ async function loadFile(file, opts = {}) {
     songName = opts.composer ? `${opts.composer} — ${title}` : title;
     pl.playing = false; seek(0, false);
     refreshSong();
-    if (!opts.noRecent) addRecent(file.name, songName, buf, opts.asIs).catch((e) => console.warn('Recenti non salvati:', e));
+    if (!opts.noRecent) addRecent(file.name, songName, buf, opts.asIs, !!songLib).catch((e) => console.warn('Recenti non salvati:', e));
     await ensureAudio();
     clearTimeout(autoPlayTimer);
     notesHidden = true; autoPlayTimer = setTimeout(play, 2000);
@@ -806,7 +806,7 @@ async function loadFile(file, opts = {}) {
 
 // ---------- libreria del pubblico dominio ----------
 // Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte]
-const LIB_DIR = './lib/';
+const LIB_DIR = './lib/', LIB_V = 2;     // LIB_V: `v` del catalogo, da alzare insieme quando cambiano i nomi
 const lib = { cat: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
 const libEl = $('#library'), libList = $('#libList');
 const LIB_ROW_H = 46;
@@ -816,8 +816,8 @@ const libDur = (s) => s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart
 async function libLoad() {
   if (lib.cat) return;
   if (!lib.loading) lib.loading = (async () => {
-    let res = await fetch(LIB_DIR + 'catalog.json.gz');
-    if (!res.ok) res = await fetch(LIB_DIR + 'catalog.json');
+    let res = await fetch(`${LIB_DIR}catalog.json.gz?v=${LIB_V}`);
+    if (!res.ok) res = await fetch(`${LIB_DIR}catalog.json?v=${LIB_V}`);
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const bytes = new Uint8Array(await res.arrayBuffer());
     let text;
@@ -848,7 +848,7 @@ function libApply() {
   const { c, t } = lib.cat;
   const cmpTitle = (a, b) => t[a.p[1]].localeCompare(t[b.p[1]]) || c[a.p[0]].localeCompare(c[b.p[0]]);
   if (lib.sort === 't') rows.sort(cmpTitle);
-  else if (lib.sort === 'c') rows.sort((a, b) => c[a.p[0]].localeCompare(c[b.p[0]]) || cmpTitle(a, b));
+  else if (lib.sort === 'c') rows.sort((a, b) => !c[a.p[0]] - !c[b.p[0]] || c[a.p[0]].localeCompare(c[b.p[0]]) || cmpTitle(a, b));   // senza autore in fondo
   else if (lib.sort === 'r') rows.sort((a, b) => b.p[5] - a.p[5] || cmpTitle(a, b));
   else if (lib.sort === 'l') rows.sort((a, b) => b.p[4] - a.p[4] || cmpTitle(a, b));
   lib.view = rows;
@@ -872,7 +872,7 @@ function libRender() {
     meta.push(p[6] ? 'Mutopia' : 'PDMX');
     html += `<button class="librow${ri === lib.active ? ' cur' : ''}${ri === lib.loadingRow ? ' load' : ''}" data-r="${ri}">
       <span class="lt">${esc(lib.cat.t[p[1]])}</span>
-      <span class="lm"><b>${esc(lib.cat.c[p[0]])}</b><span>${meta.join(' · ')}</span>
+      <span class="lm">${lib.cat.c[p[0]] ? `<b>${esc(lib.cat.c[p[0]])}</b>` : ''}<span>${meta.join(' · ')}</span>
       ${p[2] >= 0 ? '<span class="lfmt">MIDI</span>' : ''}${p[3] >= 0 ? '<span class="lfmt">XML</span>' : ''}</span>
     </button>`;
   }
@@ -958,11 +958,25 @@ async function recentTx(mode, fn) {
     tx.oncomplete = () => res(req?.result); tx.onerror = () => rej(tx.error);
   });
 }
-async function addRecent(name, title, data, asIs = false) {
+async function addRecent(name, title, data, asIs = false, lib = false) {
   if (data.byteLength > RECENT_BYTES) return;
-  await recentTx('readwrite', (st) => st.put({ name, title, data, asIs, t: Date.now() }));
+  await recentTx('readwrite', (st) => st.put({ name, title, data, asIs, lib, t: Date.now() }));
   const all = (await recentTx('readonly', (st) => st.getAll())).sort((a, b) => b.t - a.t);
   if (all.length > RECENT_MAX) await recentTx('readwrite', (st) => { for (const r of all.slice(RECENT_MAX)) st.delete(r.name); });
+}
+// Recenti della libreria salvati prima della pulizia dei nomi: titolo rifatto dal catalogo, una volta sola
+async function fixRecent(list) {
+  const old = list.filter((r) => !r.lib && /^(PDMX|Mutopia)-/.test(r.name));
+  if (!old.length) return 0;
+  await libLoad();
+  let n = 0;
+  for (const r of old) {
+    const fi = lib.cat.f.indexOf(r.name), p = fi < 0 ? null : lib.cat.p.find((q) => q[2] === fi || q[3] === fi);
+    if (!p) continue;
+    r.title = [lib.cat.c[p[0]], lib.cat.t[p[1]]].filter(Boolean).join(' — '); r.lib = true;
+    await recentTx('readwrite', (st) => st.put(r)); n++;
+  }
+  return n;
 }
 async function renderRecent() {
   let list = [];
@@ -971,12 +985,13 @@ async function renderRecent() {
   for (const r of list) {
     const b = document.createElement('button'); b.className = 'mi'; b.setAttribute('role', 'menuitem');
     b.textContent = r.title;
-    const sm = document.createElement('small'); sm.textContent = r.name; b.appendChild(sm);
+    const sm = document.createElement('small'); sm.textContent = r.lib ? 'Library' : r.name; b.appendChild(sm);
     b.title = r.title;
-    b.onclick = async () => { await ensureAudio(); loadFile(new File([r.data], r.name), { asIs: r.asIs, title: r.title }); };
+    b.onclick = async () => { await ensureAudio(); loadFile(new File([r.data], r.name), { asIs: r.asIs, title: r.title, lib: r.lib ? r.name : null }); };
     box.appendChild(b);
   }
   $('#recentHead').hidden = $('#btnRecentClear').hidden = !list.length;
+  fixRecent(list).then((n) => { if (n) renderRecent(); }).catch(() => {});
 }
 $('#btnRecentClear').onclick = () => recentTx('readwrite', (st) => st.clear()).then(() => toast('Recent list cleared')).catch(() => {});
 
@@ -1006,7 +1021,7 @@ function fitSongTitle() {
 
 function refreshSong() {
   $('#songTitle').textContent = songName;
-  $('#songTitle').title = songFile || songName;
+  $('#songTitle').title = songLib ? songName : songFile || songName;   // i nomi dei file della libreria sono grezzi
   const notes = `${song.notes.length} note${song.notes.length === 1 ? '' : 's'}`;
   const tracks = `${song.tracks.length} track${song.tracks.length === 1 ? '' : 's'}`;
   $('#songMeta').textContent = `${notes} · ${tracks} · ${fmt(song.duration)}`;

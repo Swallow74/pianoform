@@ -25,6 +25,17 @@ test('il nome della sequenza (meta 0x03) diventa il titolo del brano', () => {
   assert.equal(parseMidi(Buffer.from(file)).title, 'Suite');
 });
 
+test('titolo e tracce in UTF-8 restano leggibili, quelli in latin1 anche', () => {
+  const file = (bytes) => {
+    const trk = [0x00, 0xff, 0x03, bytes.length, ...bytes, 0x00, 0x90, 60, 90, 0x60, 0x80, 60, 0, 0x00, 0xff, 0x2f, 0x00];
+    return Buffer.from([...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 0x60, ...Buffer.from('MTrk'), 0, 0, 0, trk.length, ...trk]);
+  };
+  const s = parseMidi(file(Buffer.from('戦場のメリークリスマス')));
+  assert.equal(s.title, '戦場のメリークリスマス');
+  assert.equal(s.tracks[0].name, '戦場のメリークリスマス');
+  assert.equal(parseMidi(file(Buffer.from('Étude', 'latin1'))).title, 'Étude');
+});
+
 test('meta eventi e running status non disallineano lo stream', () => {
   const trk = [
     0x00, 0xff, 0x51, 0x03, 0x07, 0xa1, 0x20,             // tempo 500000 µs/quarter
