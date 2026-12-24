@@ -5,11 +5,10 @@
 // note di grazia (ignorate), <sound tempo>, <dynamics> come velocità di default quando
 // il file non contiene <velocity>, <transpose> cromatico, <part-name>.
 
-import { finalize } from './midi.js?v=62';
+import { finalize } from './midi.js?v=63';
 
 const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const DYN = { pianississimo: 24, pianissimo: 32, 'ppp': 32, pp: 44, p: 58, mp: 70, mf: 84, f: 100, 'sfz': 106, ff: 114, fff: 124, 'forte-piano': 80 };
-const ACCS = { 2: '𝄪', 1: '♯', 0: '', '-1': '♭', '-2': '𝄫' };
 
 // ---------- tokenizzatore XML minimale ----------
 function decodeEnt(s) {
@@ -156,7 +155,7 @@ export function parseMusicXml(text) {
             if (!tieStarts) { open.delete(key); continue; }
           }
           if (tieStarts && !isChord) open.delete(key);                  // una legatura per volta per rigo
-          const n = { q0: start, q1: end, midi, v, tr: pi, staff, acc: ACCS[Math.max(-2, Math.min(2, alt))] };
+          const n = { q0: start, q1: end, midi, v, tr: pi, staff, alt: transpose % 12 ? undefined : Math.max(-2, Math.min(2, alt)) };   // strumento traspositore: grafia da ricalcolare
           qnotes.push(n);
           if (tieStarts) open.set(key, n);
         }
@@ -192,7 +191,7 @@ export function parseMusicXml(text) {
   for (const n of qnotes) {
     const staff = trackDefs[n.tr].staves > 1 ? Math.max(1, Math.min(2, n.staff)) : 1;
     const ti = trOf.get(n.tr + ':' + staff);
-    notes.push({ k: n.midi, v: n.v, start: secAt(n.q0), end: Math.max(secAt(n.q0) + 0.05, secAt(n.q1)), tr: ti, ch: staff - 1, staff, acc: n.acc });
+    notes.push({ k: n.midi, v: n.v, start: secAt(n.q0), end: Math.max(secAt(n.q0) + 0.05, secAt(n.q1)), tr: ti, ch: staff - 1, staff, alt: n.alt });
   }
   const song = finalize(notes, [], tracks, 0);
   song.score = { staves: trackDefs.some(t => t.staves > 1) ? 2 : 1, title: title || null, composer: composer ? txt(composer) : null };

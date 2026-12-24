@@ -1,11 +1,11 @@
 import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } from './model.js?v=61';
 import { buildGraph, applyMix, workletParams, roomIR, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=64';
-import { parseMidi, TRACK_COLORS, autoPedal, writeMidi } from './midi.js?v=62';
-import { parseMusicXml, unzipMxl } from './xml.js?v=63';
+import { parseMidi, TRACK_COLORS, autoPedal, writeMidi } from './midi.js?v=63';
+import { parseMusicXml, unzipMxl } from './xml.js?v=64';
 import { bachPrelude } from './demo.js?v=59';
 import { PianoView } from './renderer.js?v=61';
 import { KeysView } from './keys.js?v=2';
-import { ScoreView } from './score.js?v=60';
+import { ScoreView } from './score.js?v=61';
 
 const $ = (s) => document.querySelector(s);
 // la versione cambia quando cambiano i default in js/model.js: le preferenze salvate con i default

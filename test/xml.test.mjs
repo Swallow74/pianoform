@@ -47,7 +47,7 @@ test('divisioni, tempo, accordi, legature e backup', () => {
   assert.equal(E.start, C.start, 'accordo: stesso attacco');
   assert.ok(Math.abs(Fs[0].start - 2) < 0.01 && Math.abs(Fs[0].end - 3) < 0.01, 'legatura estesa fino allo stop');
   assert.notEqual(G.ti, C.ti, 'mano sinistra su traccia propria');
-  assert.equal(Fs[0].acc, '♯', 'alterazione esposta per lo spartito');
+  assert.equal(Fs[0].alt, 1, 'alterazione esposta per lo spartito');
 });
 
 test('transpose cromatico applicato', () => {

@@ -128,7 +128,8 @@ pedale non viene mai applicato.
 ## Studiare
 
 - **Spartito**: pulsante "Spartito" sopra la scena; funziona con MusicXML
-  (attacchi, righi e alterazioni dal file) e con i MIDI (rigo in base all'altezza).
+  (attacchi, righi e alterazioni dal file) e con i MIDI (rigo in base all'altezza,
+  diesis e bemolli ricavati dall'armatura del file, o stimata dalle note, e dal contesto).
   Clic = vai al punto, trascina = scorri, doppio clic = torna a seguire.
 - **Sezione A-B**: A segna l'inizio, B la fine e mette in ripetizione; il pulsante
   loop alterna spento → tutto il brano → A-B.

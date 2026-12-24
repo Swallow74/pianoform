@@ -3,8 +3,9 @@
 // della traccia. Cliccando si va al punto corrispondente (seek).
 
 const SPACE = 8;            // interlinea in px (a 1×)
-const LETTER = { 0: 0, 1: 0.5, 2: 1, 3: 1.5, 4: 2, 5: 3, 6: 3.5, 7: 4, 8: 4.5, 9: 5, 10: 5.5, 11: 6 };
-const diatonic = (k) => (Math.floor(k / 12) - 1) * 7 + LETTER[k % 12];   // C4 (MIDI 60) = 28
+const LETTER = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6 };
+const diatonic = (k) => (Math.floor(k / 12) - 1) * 7 + LETTER[k % 12];   // solo tasti bianchi; C4 (MIDI 60) = 28
+const ACCS = { 2: '𝄪', 1: '♯', '-1': '♭', '-2': '𝄫' };
 
 export class ScoreView {
   constructor(cv) {
@@ -29,7 +30,7 @@ export class ScoreView {
     cv.addEventListener('dblclick', () => { this.follow = true; });
   }
   setSong(song) { this.song = song; this.notes = song.notes; }
-  timeAt(x) { return this.t - (x - this.headX()) / this.pps; }
+  timeAt(x) { return this.viewT + (x - this.headX()) / this.pps; }
   onClick(e) {
     const r = this.cv.getBoundingClientRect();
     const t = this.timeAt(e.clientX - r.left);
@@ -73,7 +74,7 @@ export class ScoreView {
       const n = N[i];
       const x = X(n.start), dur = X(n.end) - x;
       const active = t >= n.start && t < n.end;
-      const pos = diatonic(n.k);
+      const pos = diatonic(n.k - n.alt);       // la posizione è quella della nota scritta
       const base = pos < 28 ? 18 : 30;          // rigo di riferimento: basso sotto il Do centrale
       const yy = y(pos);
       // tagli addizionali (fuori dal pentagramma)
@@ -81,7 +82,7 @@ export class ScoreView {
       g.lineWidth = 1;
       for (let p = base - 2; p >= pos - 1; p -= 2) { g.beginPath(); g.moveTo(x - 7, y(p) + .5); g.lineTo(x + 7, y(p) + .5); g.stroke(); }
       for (let p = base + 10; p <= pos + 1; p += 2) { g.beginPath(); g.moveTo(x - 7, y(p) + .5); g.lineTo(x + 7, y(p) + .5); g.stroke(); }
-      if (n.acc) { g.fillStyle = active ? '#ffeda0' : 'rgba(227,194,122,.6)'; g.font = '500 13px serif'; g.fillText(n.acc, x - 16, yy + 5); }
+      if (n.alt) { g.fillStyle = active ? '#ffeda0' : 'rgba(227,194,122,.6)'; g.font = '500 13px serif'; g.fillText(ACCS[n.alt], x - 16, yy + 5); }
       g.beginPath();
       g.ellipse(x, yy, 4.6, 3.4, -0.32, 0, 6.2832);
       g.fillStyle = active ? (this.song?.tracks?.[n.ti]?.color ?? '#ffeda0') : 'rgba(238,225,199,.66)';

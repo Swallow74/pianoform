@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { parseMidi, writeMidi, autoPedal, finalize } from '../js/midi.js';
+import { parseMidi, writeMidi, autoPedal, finalize, spell } from '../js/midi.js';
 
 const midiUrl = new URL('./bach-bwv772.mid', import.meta.url);
 
@@ -90,4 +90,35 @@ test('finalize chiude le ribattute della stessa nota', () => {
     { k: 60, v: 95, start: 1, end: 2, tr: 0 },
   ], [], [{ id: 0, name: 'P' }]);
   assert.ok(s.notes[0].end <= 1, 'la prima nota termina prima della ribattuta');
+});
+
+// "A3+C4 G#3" → note a passi di 0,4 s, con l'alterazione attesa in `want`
+const written = (s) => s.split(' ').flatMap((c, i) => c.split('+').map((q) => {
+  const [, l, acc, o] = q.match(/^([A-G])([#b]?)(\d)$/), want = acc === '#' ? 1 : acc ? -1 : 0;
+  return { k: { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 }[l] + want + 12 * (+o + 1), start: i * 0.4, end: i * 0.4 + 0.4, want, q };
+}));
+
+test('grafia: diesis e bemolli seguono tonalità e contesto', () => {
+  for (const s of [
+    'A3+C4+E4 E3+G#3+B3+D4 A3+C4+E4 D3+F3+A3 B3+D#4+F#4+A4 E3+G#3+B3+D4 A3+C4+E4',
+    'C4+Eb4+G4 F3+Ab3+C4 G3+B3+D4+F4 C4+Eb4+G4 Ab3+C4+Eb4 F#3+A3+C4+Eb4 G3+B3+D4 C4+Eb4+G4',
+    'F#4 G#4 A#4 B4 C#5 D#5 E#5 F#5 C#4+E#4+G#4+B4 F#4+A#4+C#5',
+    'Db4 Eb4 F4 Gb4 Ab4 Bb4 C5 Db5 Ab3+C4+Eb4+Gb4 Db4+F4+Ab4',
+    'E3+G#3+B3 B3+D#4+F#4+A4 C#4+E4+G#4 G#3+B#3+D#4+F#4 C#4+E4+G#4 F#3+A#3+C#4+E4 B3+D#4+F#4 E3+G#3+B3',
+  ]) {
+    const N = written(s);
+    spell(N);
+    for (const n of N) assert.equal(n.alt, n.want, `${n.q} in "${s}"`);
+  }
+});
+
+test('grafia: l\'armatura del MIDI decide tra enarmoniche, un Do maggiore da solo no', () => {
+  const alts = (fifths, ks) => {
+    const trk = [0x00, 0xff, 0x59, 0x02, fifths & 255, 0, ...ks.flatMap((k) => [0x00, 0x90, k, 90, 0x60, 0x80, k, 0]), 0x00, 0xff, 0x2f, 0x00];
+    const file = [...Buffer.from('MThd'), 0, 0, 0, 6, 0, 0, 0, 1, 0, 0x60, ...Buffer.from('MTrk'), 0, 0, 0, trk.length, ...trk];
+    return parseMidi(Buffer.from(file)).notes.map((n) => n.alt);
+  };
+  assert.deepEqual(alts(6, [66, 70, 73]), [1, 1, 1]);          // Fa♯ La♯ Do♯
+  assert.deepEqual(alts(-6, [66, 70, 73]), [-1, -1, -1]);      // Sol♭ Si♭ Re♭
+  assert.deepEqual(alts(0, [63, 65, 67, 68, 70, 72, 74, 75]), [-1, 0, 0, -1, -1, 0, 0, -1]);   // Mi♭ maggiore
 });

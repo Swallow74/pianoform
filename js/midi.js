@@ -40,6 +40,7 @@ export function parseMidi(buffer) {
       else if (e.type === 'controller' && e.value !== undefined)
         evs.push({ tick, ord: ord++, tr: t, ch: e.channel, kind: 'cc', cc: e.controllerType, v: e.value });
       else if (e.type === 'setTempo' && e.microsecondsPerBeat > 0) evs.push({ tick, ord: ord++, kind: 'tempo', us: e.microsecondsPerBeat });
+      else if (e.type === 'keySignature' && Math.abs(e.key) <= 7) evs.push({ tick, ord: ord++, kind: 'key', fifths: e.key });
       else if (e.type === 'trackName' || e.type === 'instrumentName') {
         if (!names[t]) names[t] = e.text.trim();
         if (e.type === 'trackName' && t === 0 && title == null) title = txt(e.text); // nome della sequenza
@@ -54,12 +55,13 @@ export function parseMidi(buffer) {
   const smpte = div & 0x8000;
   const tps = smpte ? (256 - (div >> 8)) * (div & 0xff) : 0;
   let us = 500000, lastTick = 0, sec = 0;
-  const notes = [], controls = [], open = new Map();
+  const notes = [], controls = [], keys = [], open = new Map();
   const used = new Set();
   for (const e of evs) {
     sec += smpte ? (e.tick - lastTick) / tps : (e.tick - lastTick) * us / 1e6 / div;
     lastTick = e.tick;
     if (e.kind === 'tempo') { us = e.us; continue; }
+    if (e.kind === 'key') { keys.push({ t: sec, fifths: e.fifths }); continue; }
     if (e.ch === 9) continue; // batteria
     if (e.kind === 'cc') {
       if (e.cc === 64 || e.cc === 66 || e.cc === 67) controls.push({ t: sec, cc: e.cc, v: e.v });
@@ -77,13 +79,49 @@ export function parseMidi(buffer) {
     }
   }
   for (const n of open.values()) n.end = Math.max(n.start + 0.3, sec);
-  const song = finalize(notes, controls, [...used].sort((a, c) => a - c).map(t => ({ id: t, name: names[t] || `Track ${t + 1}` })), format);
+  const song = finalize(notes, controls, [...used].sort((a, c) => a - c).map(t => ({ id: t, name: names[t] || `Track ${t + 1}` })), format, keys);
   song.title = title;            // meta 0x03 della traccia 0: il nome del brano, quando c'è
   song.copyright = copyright;    // meta 0x02
   return song;
 }
 
-export function finalize(notes, controls, tracks, format = 1) {
+// Armatura (numero di quinte, bemolli negativi) che lascia meno durata fuori dalla scala.
+function detectFifths(notes) {
+  const w = new Array(12).fill(0);
+  for (const n of notes) w[n.k % 12] += Math.min(1, n.end - n.start);   // le note lunghissime non decidono da sole
+  let best = 0, top = -1;
+  for (const f of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6]) {          // a parità vince l'armatura più semplice
+    let s = 0;
+    for (let i = -1; i < 6; i++) s += w[((f + i) * 7 + 84) % 12];
+    if (s > top + 1e-9) { top = s; best = f; }
+  }
+  return best;
+}
+
+// Grafia delle note sulla linea delle quinte (… Si♭ Fa Do Sol … Fa♯ …): tra le enarmoniche vince la più
+// vicina al centro, che è in parte l'armatura e in parte il contesto locale (così Sol♯ in Mi7 ma La♭ in Fa minore).
+// Scrive n.alt (-2…2); le note che ce l'hanno già (MusicXML) restano come sono. Note ordinate per inizio.
+export function spell(notes, keys = []) {
+  // Do maggiore è anche ciò che molti programmi scrivono senza saperlo: da solo non fa testo
+  if (!keys.some(k => k.fifths)) keys = [{ t: 0, fifths: detectFifths(notes) }];
+  const near = (k, c) => { const q = 7 * (k % 12); return q + 12 * Math.round((c - q) / 12); };
+  let ki = 0;
+  const centre = notes.map((n) => {
+    while (ki + 1 < keys.length && keys[ki + 1].t <= n.start + 0.01) ki++;
+    return keys[ki].fifths + 2.2;
+  });
+  const first = notes.map((n, i) => near(n.k, centre[i]));
+  let a = 0, b = 0, sum = 0;                                            // finestra: da 1,5 s prima a 1 s dopo
+  notes.forEach((n, i) => {
+    while (b < notes.length && notes[b].start <= n.start + 1) sum += first[b++];
+    while (notes[a].start < n.start - 1.5) sum -= first[a++];
+    if (n.alt !== undefined) return;
+    const around = b - a > 1 ? (sum - first[i]) / (b - a - 1) : centre[i];   // le altre note, non sé stessa
+    n.alt = Math.floor((near(n.k, 0.2 * centre[i] + 0.8 * around) + 1) / 7);
+  });
+}
+
+export function finalize(notes, controls, tracks, format = 1, keys) {
   notes.sort((a, c) => a.start - c.start || a.k - c.k);
   // stessa nota ribattuta prima del rilascio: chiude la precedente
   const last = new Map();
@@ -92,6 +130,7 @@ export function finalize(notes, controls, tracks, format = 1) {
     if (p && p.end > n.start - 0.004) p.end = Math.max(p.start + 0.02, n.start - 0.004);
     last.set(n.k, n);
   }
+  spell(notes, keys);
   controls.sort((a, c) => a.t - c.t);
   const idx = new Map(tracks.map((t, i) => [t.id, i]));
   tracks.forEach((t, i) => { t.color = TRACK_COLORS[i % TRACK_COLORS.length]; t.on = true; t.count = 0; });
