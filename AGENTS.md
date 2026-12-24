@@ -29,6 +29,9 @@ Sessioni di sola lettura/analisi: niente commit né deploy.
 
 ## Vincoli dal sito ospite
 
+- **Header e footer sono quelli di alextech.ai**, inseriti dal server (`includes/app-shell.php` nel repo alextech): qui non vanno copiati né aggiunti link "torna al sito". L'app sta tutta in `#app`, alto quanto la finestra meno l'header (`--at-header`, 0 a schermo intero e assente in locale). Pannelli e splash sono `absolute` dentro `#app`, non `fixed`.
+- Il service worker cancella solo le cache `pianoform-*`: quelle del sito stanno sulla stessa origine.
+
 - **CSP di alextech.ai**: `default-src 'self'`, `font-src 'self'`, `connect-src 'self'`. Niente CDN (font, script, librerie): tutto locale, come `fonts/` e `js/vendor/`. Una risorsa esterna funziona in locale ma si rompe online.
 - **Cache**: JS/CSS hanno `max-age` di 1 giorno. Online i `?v=` di `main.js`, `renderer3d.js`, `piano-worklet.js` e la `CACHE` del service worker sono hash calcolati dalla build: per il JS non serve più toccare nulla. **A mano restano i CSS**: modificando `css/style.css` incrementa il suo `?v=N` (in `index.html` e in `CORE` di `sw.js`) e la costante `CACHE` di `sw.js`. I `?v=` dei sorgenti in `js/` servono solo in locale.
 - Il service worker ha scope `/strumenti/pianoform/` (percorsi relativi `./`): mantenere tutti i percorsi relativi, mai assoluti.

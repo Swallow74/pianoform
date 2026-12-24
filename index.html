@@ -19,15 +19,15 @@
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://www.alextech.ai/strumenti/pianoform/#app","name":"Pianoform","url":"https://www.alextech.ai/strumenti/pianoform/","description":"Grand piano simulator in the browser: real samples with computed dampers, pedals and sympathetic resonance, or a physically modelled waveguide string engine. Plays MIDI and MusicXML, records, exports WAV.","applicationCategory":"MusicApplication","operatingSystem":"Any (web browser)","browserRequirements":"Requires a modern browser with Web Audio and WebGL","inLanguage":"en","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Sampled grand piano with physical dampers, pedals and sympathetic resonance","Physically modelled string engine (waveguide)","MIDI and MusicXML player with scrolling score","Web MIDI keyboard input","Recording and WAV export","Works offline once loaded"],"isPartOf":{"@id":"https://www.alextech.ai/#website"},"publisher":{"@id":"https://www.alextech.ai/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"AlexTech.ai","item":"https://www.alextech.ai/"},{"@type":"ListItem","position":2,"name":"Tools","item":"https://www.alextech.ai/en/tools/"},{"@type":"ListItem","position":3,"name":"Pianoform","item":"https://www.alextech.ai/strumenti/pianoform/"}]}]}</script>
   <link rel="stylesheet" href="css/fonts.css">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ctext x=%2216%22 y=%2225%22 font-size=%2226%22 text-anchor=%22middle%22 font-family=%22Georgia%22 font-style=%22italic%22 fill=%22%23e3c27a%22%3EP%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=67">
+  <link rel="stylesheet" href="css/style.css?v=68">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#0d0b09">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
 </head>
 <body>
+  <div id="app">
   <header class="top">
     <div class="brand">
-      <a class="home" href="../" title="Back to alextech.ai · Strumenti" aria-label="Back to alextech.ai"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></a>
       <span class="logo">Pianoform</span>
       <span class="sub">hybrid &amp; physical<br>grand piano</span>
     </div>
@@ -237,6 +237,8 @@
       <div class="sp-load">Tuning…</div>
       <p class="sp-credit">Samples: <a href="https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/" target="_blank" rel="noopener">Accurate-Salamander</a> by Chisato Yamauchi (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), from the <a href="https://archive.org/details/SalamanderGrandPianoV3" target="_blank" rel="noopener">Salamander Grand Piano V3</a> by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
     </div>
+  </div>
+
   </div>
 
   <script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>

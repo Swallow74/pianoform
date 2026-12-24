@@ -1,10 +1,10 @@
 // Service worker Pianoform: l'app è statica senza CDN, si può installare e usare offline.
 // Strategia: core pre-cachato all'installazione; per il resto cache-first con
 // riempimento silenzioso dalla rete; navigazione: rete quando c'è, cache se offline.
-const CACHE = 'pianoform-v78';
+const CACHE = 'pianoform-v79';
 
 const CORE = [
-  './', './index.html', './css/style.css?v=67', './css/fonts.css', './manifest.webmanifest',
+  './', './index.html', './css/style.css?v=68', './css/fonts.css', './manifest.webmanifest',
   './fonts/cormorant-garamond.woff2', './fonts/cormorant-garamond-italic.woff2', './fonts/inter.woff2',
   './js/main.js?v=74', './js/model.js?v=61', './js/piano-worklet.js?v=61', './js/audio.js?v=64',
   './js/midi.js?v=62', './js/xml.js?v=63', './js/demo.js?v=59', './js/renderer.js?v=61',
@@ -37,7 +37,7 @@ self.addEventListener('install', (e) => {
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);
+    for (const k of await caches.keys()) if (k.startsWith('pianoform-') && k !== CACHE) await caches.delete(k);   // le altre sono del sito ospite
     await self.clients.claim();
   })());
 });
@@ -47,6 +47,8 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  // Fuori dalla cartella dell'app: solo i file statici di header e footer del sito (servono offline); ricerca e notifiche restano in rete.
+  if (!req.url.startsWith(self.registration.scope) && !/^\/(styles|js|fonts|images)\//.test(url.pathname)) return;
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req).then(r => { put(CACHE, req, r); return r; }).catch(() => caches.match('./index.html', { ignoreSearch: true })));
     return;
