@@ -12,14 +12,22 @@
   <meta property="og:title" content="Pianoform: free online grand piano">
   <meta property="og:description" content="A grand piano in your browser: real samples with physical dampers, pedals and sympathetic resonance, or a modelled string engine. MIDI and MusicXML player, recorder, WAV export.">
   <meta property="og:url" content="https://www.alextech.ai/strumenti/pianoform/">
-  <meta property="og:image" content="https://www.alextech.ai/strumenti/pianoform/icons/icon-512.png">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:image" content="https://www.alextech.ai/strumenti/pianoform/icons/og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Pianoform: a grand piano seen from above the keyboard, with strings, frame and notes in light">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://www.alextech.ai/strumenti/pianoform/icons/og.jpg">
   <meta name="twitter:title" content="Pianoform: free online grand piano">
   <meta name="twitter:description" content="Sampled and physically modelled grand piano in the browser. MIDI, MusicXML, recording, WAV export.">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://www.alextech.ai/strumenti/pianoform/#app","name":"Pianoform","url":"https://www.alextech.ai/strumenti/pianoform/","description":"Grand piano simulator in the browser: real samples with computed dampers, pedals and sympathetic resonance, or a physically modelled waveguide string engine. Plays MIDI and MusicXML, records, exports WAV.","applicationCategory":"MusicApplication","operatingSystem":"Any (web browser)","browserRequirements":"Requires a modern browser with Web Audio and WebGL","inLanguage":"en","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Sampled grand piano with physical dampers, pedals and sympathetic resonance","Physically modelled string engine (waveguide)","MIDI and MusicXML player with scrolling score","Web MIDI keyboard input","Recording and WAV export","Works offline once loaded"],"isPartOf":{"@id":"https://www.alextech.ai/#website"},"publisher":{"@id":"https://www.alextech.ai/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"AlexTech.ai","item":"https://www.alextech.ai/"},{"@type":"ListItem","position":2,"name":"Tools","item":"https://www.alextech.ai/en/tools/"},{"@type":"ListItem","position":3,"name":"Pianoform","item":"https://www.alextech.ai/strumenti/pianoform/"}]}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebApplication","@id":"https://www.alextech.ai/strumenti/pianoform/#app","name":"Pianoform","url":"https://www.alextech.ai/strumenti/pianoform/","description":"Grand piano simulator in the browser: real samples with computed dampers, pedals and sympathetic resonance, or a physically modelled waveguide string engine. Plays MIDI and MusicXML, records, exports WAV.","applicationCategory":"MusicApplication","operatingSystem":"Any (web browser)","browserRequirements":"Requires a modern browser with Web Audio and WebGL","inLanguage":"en","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"EUR"},"featureList":["Sampled grand piano with physical dampers, pedals and sympathetic resonance","Physically modelled string engine (waveguide)","MIDI and MusicXML player with scrolling score","Library of over 30,000 public-domain pieces","Practice tools: transposition, A-B loop with automatic speed-up, count-in, metronome on the bars of the piece, hand solo","Web MIDI keyboard input","Recording, MIDI and 24-bit WAV export","Works offline once loaded"],"isPartOf":{"@id":"https://www.alextech.ai/#website"},"publisher":{"@id":"https://www.alextech.ai/#organization"}},{"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"AlexTech.ai","item":"https://www.alextech.ai/"},{"@type":"ListItem","position":2,"name":"Tools","item":"https://www.alextech.ai/en/tools/"},{"@type":"ListItem","position":3,"name":"Pianoform","item":"https://www.alextech.ai/strumenti/pianoform/"}]}]}</script>
+  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/cormorant-garamond-italic.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="css/fonts.css">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Pianoform">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Ctext x=%2216%22 y=%2225%22 font-size=%2226%22 text-anchor=%22middle%22 font-family=%22Georgia%22 font-style=%22italic%22 fill=%22%23e3c27a%22%3EP%3C/text%3E%3C/svg%3E">
-  <link rel="stylesheet" href="css/style.css?v=68">
+  <link rel="stylesheet" href="css/style.css?v=69">
   <link rel="manifest" href="manifest.webmanifest">
   <meta name="theme-color" content="#0d0b09">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -34,24 +42,25 @@
     <div class="transport">
       <div class="song">
         <div class="song-title-wrap"><div id="songTitle">—</div></div>
-        <div id="songMeta"></div>
+        <div id="songMeta">&nbsp;</div>
       </div>
     </div>
-    <input id="file" type="file" accept=".mid,.midi,.kar,.rmi,.xml,.musicxml,.mxl,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml" hidden>
+    <input id="file" type="file" aria-label="Open a MIDI or MusicXML file" accept=".mid,.midi,.kar,.rmi,.xml,.musicxml,.mxl,audio/midi,audio/x-midi,application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml" hidden>
     <nav class="actions">
       <div class="menu" id="menuOpen">
-        <button class="btn" aria-haspopup="menu" aria-expanded="false" title="Open a file, browse the public-domain library or a recent piece (or drag a file into the window)">Open <span class="caret" aria-hidden="true"></span></button>
+        <button class="btn" aria-haspopup="menu" aria-expanded="false" aria-label="Open" title="Open a file, browse the public-domain library or a recent piece (or drag a file into the window)"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V6h6l2 2.5h10V18z"/></svg><span class="lb">Open</span> <span class="caret" aria-hidden="true"></span></button>
         <div class="pop" role="menu" hidden>
           <button class="mi" id="btnOpen" role="menuitem">Open file…<small>MIDI · MusicXML · MXL</small></button>
           <button class="mi" id="btnLibrary" role="menuitem">Library<small>30,000+ public-domain pieces</small></button>
+          <button class="mi" id="btnDemo" role="menuitem">Demo piece<small>J. S. Bach, Prelude in C major BWV 846</small></button>
           <div class="msep" id="recentHead" hidden>Recent</div>
           <div id="recent" role="none"></div>
           <button class="mi mi-quiet" id="btnRecentClear" role="menuitem" hidden>Clear recent</button>
         </div>
       </div>
-      <button id="btnScore" class="btn" aria-pressed="false" title="Show or hide the scrolling score">Score</button>
+      <button id="btnScore" class="btn" aria-pressed="false" aria-label="Score" title="Show or hide the scrolling score (Alt+S)"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 10h18M3 14h18M3 18h18"/><ellipse cx="10" cy="15.6" rx="2.7" ry="2" class="fl"/><path d="M12.6 15.4V5.5"/></svg><span class="lb">Score</span></button>
       <div class="menu" id="menuMidi">
-        <button id="btnMidiIn" class="btn" aria-haspopup="menu" aria-expanded="false" title="Connect a MIDI keyboard: choose device and channel">MIDI keyboard <span class="caret" aria-hidden="true"></span></button>
+        <button id="btnMidiIn" class="btn" aria-haspopup="menu" aria-expanded="false" aria-label="MIDI keyboard" title="Connect a MIDI keyboard: choose device and channel"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="1.5"/><path d="M9 18v-5M15 18v-5"/><path class="fl" d="M7.6 6.5h2.8V13H7.6zM13.6 6.5h2.8V13h-2.8z"/></svg><span class="lb">MIDI keyboard</span> <span class="caret" aria-hidden="true"></span></button>
         <div class="pop" role="menu" hidden>
           <button class="mi" id="btnMidiScan" role="menuitem">Connect / rescan<small>Web MIDI</small></button>
           <div class="msep">Devices</div>
@@ -61,17 +70,20 @@
           <label class="mch"><span>Receive from</span><select id="midiCh" aria-label="MIDI channel"></select></label>
         </div>
       </div>
-      <button id="btnRec" class="btn" aria-pressed="false" title="Record what you play (keyboard, mouse, MIDI)"><i class="recdot" aria-hidden="true"></i><span>Record</span></button>
+      <button id="btnRec" class="btn" aria-pressed="false" title="Record what you play: keyboard, mouse, MIDI (Alt+R)"><i class="recdot" aria-hidden="true"></i><span class="lb">Record</span></button>
       <div class="menu" id="menuExport">
-        <button class="btn" aria-haspopup="menu" aria-expanded="false" title="Save the recording or the piece">Export <span class="caret" aria-hidden="true"></span></button>
+        <button class="btn" aria-haspopup="menu" aria-expanded="false" aria-label="Export" title="Save the recording or the piece"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7.5 11 12 15.5 16.5 11M5 19.5h14"/></svg><span class="lb">Export</span> <span class="caret" aria-hidden="true"></span></button>
         <div class="pop" role="menu" hidden>
-          <button class="mi" id="btnRecMid" role="menuitem" disabled>Recording as MIDI<small id="recInfo">record something first</small></button>
+          <button class="mi" id="btnRecPlay" role="menuitem" disabled>Listen to my recording<small id="recInfo">record something first</small></button>
+          <button class="mi" id="btnRecMid" role="menuitem" disabled>Recording as MIDI<small>standard .mid file</small></button>
           <button class="mi" id="btnBufMid" role="menuitem" disabled>Save what I just played<small id="bufInfo">keeps the last 5 minutes automatically</small></button>
-          <button class="mi" id="btnExport" role="menuitem">Piece as WAV<small>offline render · 48 kHz stereo</small></button>
+          <div class="msep">Audio</div>
+          <button class="mi" id="btnExport" role="menuitem">Piece as WAV<small>rendered offline with the current sound</small></button>
+          <label class="mch"><span>Format</span><select id="wavFmt" aria-label="WAV format"><option value="48000-24">48 kHz · 24-bit</option><option value="48000-16">48 kHz · 16-bit</option><option value="44100-24">44.1 kHz · 24-bit</option><option value="44100-16">44.1 kHz · 16-bit (CD)</option></select></label>
         </div>
       </div>
-      <button id="btnHelp" class="btn" title="Keys, shortcuts and credits">Help</button>
-      <button id="btnPanel" class="btn gold">Settings</button>
+      <button id="btnHelp" class="btn" aria-label="Help" title="Keys, shortcuts and credits (Alt+H)"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.6"/><path d="M9.6 9.6a2.5 2.5 0 1 1 3.6 2.2c-.8.5-1.2.9-1.2 1.9M12 16.7v.1"/></svg><span class="lb">Help</span></button>
+      <button id="btnPanel" class="btn gold" aria-label="Settings" aria-expanded="false" title="Sound, practice and view settings"><svg class="bi" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M18 7h2M4 17h2M11 17h9"/><circle cx="15.5" cy="7" r="2.3"/><circle cx="8.5" cy="17" r="2.3"/></svg><span class="lb">Settings</span></button>
     </nav>
   </header>
 
@@ -82,9 +94,9 @@
       <p>Play with the computer keyboard, the mouse, touch or a MIDI keyboard (Web MIDI). Open MIDI and MusicXML files, follow the scrolling score, loop a section, slow the tempo and use the metronome. Record what you play and export the recording as MIDI or the piece as a WAV file.</p>
       <p>Part of the <a href="/en/tools/">AlexTech.ai tools</a>. Italian page: <a href="/strumenti/">Strumenti</a>.</p>
     </section>
-    <canvas id="piano" aria-label="Grand piano"></canvas>
-    <canvas id="keys" aria-label="Keyboard"></canvas>
-    <canvas id="score" aria-label="Scrolling score"></canvas>
+    <canvas id="piano" role="img" aria-label="Grand piano: click or touch the keys and pedals to play"></canvas>
+    <canvas id="keys" role="img" aria-label="Flat 88-key keyboard: click or touch the keys to play"></canvas>
+    <canvas id="score" role="img" aria-label="Scrolling score: click to jump, drag to look around"></canvas>
     <div class="drop">Drop a MIDI or MusicXML file</div>
     <div class="viewhint" aria-hidden="true">
       <span class="h-mouse"><b>Right-click + drag</b> rotate</span>
@@ -95,7 +107,8 @@
     </div>
     <button id="btnFull" class="ico stagebtn" title="Full screen" aria-label="Full screen" hidden><svg viewBox="0 0 24 24" class="ln"><path class="i-in" d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><path class="i-out" d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg></button>
     <button id="btnView" class="ico stagebtn" title="2D keyboard view" aria-label="2D keyboard view" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M3 6h18v12H3zM9 13v5M15 13v5M9 6v7M15 6v7"/></svg></button>
-    <div id="progress" role="status" hidden><span></span><i><b></b></i></div>
+    <div id="progress" hidden><span></span><i><b></b></i><button id="btnCancel" class="btn sm" hidden>Cancel</button></div>
+    <button id="btnZoom" class="ico stagebtn" title="Larger keys" aria-label="Larger keys" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M4 7v10M8.5 7v10M15.5 7v10M20 7v10M10.8 12h2.4M2 12l2-2M2 12l2 2M22 12l-2-2M22 12l-2 2"/></svg></button>
     <div id="starting" role="status" hidden><i></i><i></i><i></i><span>Starting…</span></div>
     <div id="toast" role="status"></div>
   </main>
@@ -108,14 +121,15 @@
         <svg class="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5z"/></svg>
         <svg class="i-pause" viewBox="0 0 24 24"><rect x="7" y="5.5" width="3.6" height="13" rx="1"/><rect x="13.4" y="5.5" width="3.6" height="13" rx="1"/></svg>
       </button>
-      <button id="btnStop" class="ico" title="Stop (Esc)" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
+      <button id="btnStop" class="ico xtra" title="Stop (Esc)" aria-label="Stop"><svg viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
       <button id="btnFwd" class="ico" title="Forward 5 s" aria-label="Forward 5 seconds"><svg viewBox="0 0 24 24"><path d="M12.5 6v12L21 12zM3 6v12l8.5-6z"/></svg></button>
-      <button id="btnLoop" class="ico" title="Loop the piece" aria-label="Loop" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M5 10V9a3 3 0 0 1 3-3h10l-3-3M19 14v1a3 3 0 0 1-3 3H6l3 3"/></svg></button>
-      <button id="btnA" class="ico" title="Set point A of the section to loop" aria-label="Point A"><svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700">A</text></svg></button>
-      <button id="btnB" class="ico" title="Set point B: the A-B section loops" aria-label="Point B"><svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700">B</text></svg></button>
-      <button id="btnMetro" class="ico" title="Metronome" aria-label="Metronome" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M9 3h6l3 18H6zM12 6l4 11M16.5 10.5 12 17"/></svg></button>
-      <input id="metroBpm" type="number" min="40" max="208" step="1" value="120" aria-label="Metronome beats per minute" title="Beats per minute">
-      <button id="btnWait" class="ico" title="Wait for my notes (learn mode)" aria-label="Wait for my notes" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M8 3h8M8 21h8M8 3c0 4.5 8 5.5 8 9s-8 4.5-8 9M16 3c0 4.5-8 5.5-8 9s8 4.5 8 9"/></svg></button>
+      <button id="btnLoop" class="ico" title="Loop the piece (Alt+L)" aria-label="Loop" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M5 10V9a3 3 0 0 1 3-3h10l-3-3M19 14v1a3 3 0 0 1-3 3H6l3 3"/></svg></button>
+      <button id="btnA" class="ico xtra" title="Set point A of the section to loop" aria-label="Point A"><svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700">A</text></svg></button>
+      <button id="btnB" class="ico xtra" title="Set point B: the A-B section loops" aria-label="Point B"><svg viewBox="0 0 24 24"><text x="12" y="17.5" text-anchor="middle" font-size="15" font-weight="700">B</text></svg></button>
+      <button id="btnMetro" class="ico xtra" title="Metronome (Alt+M)" aria-label="Metronome" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M9 3h6l3 18H6zM12 6l4 11M16.5 10.5 12 17"/></svg></button>
+      <input id="metroBpm" class="xtra" type="number" inputmode="numeric" min="40" max="208" step="1" value="120" aria-label="Metronome beats per minute" title="Beats per minute">
+      <button id="btnWait" class="ico xtra" title="Wait for my notes (learn mode)" aria-label="Wait for my notes" aria-pressed="false"><svg viewBox="0 0 24 24" class="ln"><path d="M8 3h8M8 21h8M8 3c0 4.5 8 5.5 8 9s-8 4.5-8 9M16 3c0 4.5-8 5.5-8 9s8 4.5 8 9"/></svg></button>
+      <button id="btnMore" class="ico" title="More controls" aria-label="More controls" aria-expanded="false"><svg viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="18.5" cy="12" r="1.8"/></svg></button>
     </div>
     <span id="tNow" class="time">0:00</span>
     <div class="seekwrap">
@@ -124,9 +138,11 @@
       <i class="abmark" id="markA" hidden>A</i><i class="abmark" id="markB" hidden>B</i>
     </div>
     <button id="tDur" class="time" title="Show remaining time">0:00</button>
-    <label class="mini" title="Dynamic compression: lifts soft passages for small or cheap speakers"><input id="loud" type="checkbox"> Loudness</label>
-    <label class="mini">Tempo <input id="rate" type="range" min="25" max="200" value="100"><output id="rateOut">100%</output></label>
-    <span class="stat" id="stat"><b id="voices">0 voices</b> · <span id="lat" title="Audio latency">—</span> · <span id="pedState" class="peds" aria-label="Pedals"><i data-k="sost">sust</i><i data-k="ton">sost</i><i data-k="una">una</i></span></span>
+    <span id="barNow" class="time bars" title="Bar and beat"></span>
+    <label class="mini xtra">Tempo <input id="rate" type="range" min="25" max="200" value="100" title="Double-click: back to 100%"><output id="rateOut">100%</output></label>
+    <label class="mini xtra vol" title="Volume (double-click: back to 100%)"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="fl" d="M4 9.5v5h3.5L12 18.5v-13L7.5 9.5z"/><path d="M15 9.3a4 4 0 0 1 0 5.4M17.6 6.8a7.6 7.6 0 0 1 0 10.4"/></svg><input id="vol" type="range" min="0" max="1.5" step="0.01" value="1" aria-label="Volume"></label>
+    <label class="mini xtra" title="Dynamic compression: lifts soft passages for small or cheap speakers"><input id="loud" type="checkbox"> Loudness</label>
+    <span id="pedState" class="peds" role="img" aria-label="Pedals: sustain, sostenuto, una corda" title="Pedals"><i data-k="sost">sust</i><i data-k="ton">sost</i><i data-k="una">una</i></span>
   </footer>
 
   <aside class="panel" aria-label="Settings">
@@ -139,13 +155,29 @@
         <h3>Instrument</h3>
         <select id="preset" aria-label="Preset"></select>
         <div class="prow">
+          <button id="btnSave" class="btn sm" title="Keep the current sound as a preset of yours (in this browser)">Save as…</button>
+          <button id="btnDel" class="btn sm" title="Delete this preset of yours" hidden>Delete preset</button>
           <button id="btnSwap" class="btn sm" title="Keep two setups and switch between them to compare">⇄ <span id="slot">Setup A</span></button>
           <button id="btnReset" class="btn sm" title="All instrument settings back to default (volume is kept)">Reset all</button>
-          <button id="btnLink" class="btn sm" title="Copy a link containing the current instrument setup">Copy link</button>
+          <button id="btnLink" class="btn sm" title="Copy a link with this sound and, for library pieces, the piece itself with tempo, key and A-B section">Copy link</button>
         </div>
-        <canvas id="spectrum"></canvas>
+        <form id="saveForm" class="saverow" hidden><input id="saveName" type="text" maxlength="40" placeholder="Preset name" aria-label="Preset name" autocomplete="off"><button class="btn sm gold">Save</button></form>
+        <canvas id="spectrum" aria-hidden="true"></canvas>
+        <p class="stat" id="stat"><span id="voices">0 voices</span> · latency <span id="lat">—</span></p>
       </section>
       <div id="controls"></div>
+      <details data-sec="Practice" open>
+        <summary><h3>Practice</h3></summary>
+        <div class="ctl"><label><span>Transpose the piece</span><output id="trOut">original key</output></label><input id="transpose" aria-label="Transpose the piece, semitones" type="range" min="-12" max="12" step="1" value="0"></div>
+        <label class="sel"><span>Speed up at every loop</span><select id="ramp" aria-label="Speed up at every loop"><option value="0">off</option><option value="2">+2%, up to full tempo</option><option value="5">+5%, up to full tempo</option><option value="10">+10%, up to full tempo</option></select></label>
+        <label class="chk"><input id="countIn" type="checkbox"> Count in one bar before playing</label>
+        <p class="hint">Loop a section with A and B, start it slow, and let it speed up by itself. The metronome follows the bars of the piece.</p>
+      </details>
+      <details data-sec="Tracks" open>
+        <summary><h3>Tracks and hands</h3></summary>
+        <div id="tracks"></div>
+        <p class="hint"><b>S</b> plays a track alone; the slider balances the hands.</p>
+      </details>
       <details data-sec="View">
         <summary><h3>View</h3></summary>
         <label class="sel"><span>View</span><select id="viewMode" aria-label="View">
@@ -155,9 +187,9 @@
         <div id="only-piano">
           <div class="ctl"><label><span>View height</span></label><input id="cam" aria-label="View height" type="range" min="0" max="1" step="0.01" value="0.4"></div>
           <div class="row2">
-            <label class="sel"><span>Lid</span><select id="lid"><option value="aperto">open</option><option value="mezzo">half-stick</option><option value="tolto" selected>removed</option></select></label>
-            <label class="sel"><span>Finish</span><select id="finish"><option value="lacquer">black lacquer</option><option value="glass">glass</option></select></label>
-            <label class="sel"><span>Graphics quality</span><select id="quality"><option value="alta">high (bloom)</option><option value="media">medium</option><option value="bassa">low</option></select></label>
+            <label class="sel"><span>Lid</span><select id="lid" aria-label="Lid"><option value="aperto">open</option><option value="mezzo">half-stick</option><option value="tolto" selected>removed</option></select></label>
+            <label class="sel"><span>Finish</span><select id="finish" aria-label="Finish"><option value="lacquer">black lacquer</option><option value="glass">glass</option></select></label>
+            <label class="sel"><span>Graphics quality</span><select id="quality" aria-label="Graphics quality"><option value="auto">automatic</option><option value="alta">high (bloom)</option><option value="media">medium</option><option value="bassa">low</option></select></label>
           </div>
           <p class="hint">Right-click + drag to rotate, wheel to zoom, double-click outside the keys to reset the view.</p>
         </div>
@@ -172,10 +204,6 @@
         <div class="ctl" id="kbShiftRow" hidden><label><span>Octave shift</span><output id="kbShiftOut"></output></label><input id="kbShift" aria-label="Octave shift" type="range" min="-2" max="2" step="1" value="0"></div>
         <p class="hint" id="kbHint"></p>
       </details>
-      <details data-sec="Tracks" open>
-        <summary><h3>Tracks</h3></summary>
-        <div id="tracks"></div>
-      </details>
     </div>
   </aside>
 
@@ -189,15 +217,17 @@
         <h3>Playing</h3>
         <p><kbd>Z</kbd>…<kbd>M</kbd> and <kbd>Q</kbd>…<kbd>P</kbd> play two octaves · <kbd>←</kbd><kbd>→</kbd> octave · <kbd>↑</kbd><kbd>↓</kbd> dynamics</p>
         <p><kbd>Space</kbd> sustain pedal · left <kbd>Shift</kbd> una corda · right <kbd>Shift</kbd> sostenuto · <kbd>Enter</kbd> play/pause · <kbd>Esc</kbd> stop · <kbd>Home</kbd> start</p>
-        <p><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> back/forward 5 s · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> tempo · <kbd>Alt</kbd>+<kbd>L</kbd> loop · <kbd>Alt</kbd>+<kbd>A</kbd>/<kbd>B</kbd> section points · <kbd>Alt</kbd>+<kbd>M</kbd> metronome · <kbd>Alt</kbd>+<kbd>K</kbd> key labels</p>
+        <p><kbd>Alt</kbd>+<kbd>←</kbd><kbd>→</kbd> back/forward 5 s · <kbd>Alt</kbd>+<kbd>↑</kbd><kbd>↓</kbd> tempo · <kbd>Alt</kbd>+<kbd>L</kbd> loop · <kbd>Alt</kbd>+<kbd>A</kbd>/<kbd>B</kbd> section points · <kbd>Alt</kbd>+<kbd>M</kbd> metronome · <kbd>Alt</kbd>+<kbd>S</kbd> score · <kbd>Alt</kbd>+<kbd>R</kbd> record · <kbd>Alt</kbd>+<kbd>K</kbd> key labels · <kbd>Alt</kbd>+<kbd>H</kbd> this help</p>
         <p>Click or touch the keys (closer to the edge = louder; several fingers play chords) and the pedals. Double-click a slider to reset it to its default. Click the total time to show the time remaining.</p>
-        <p><b>Record</b> captures the live performance (keyboard, mouse, MIDI); <b>Export → Recording as MIDI</b> saves it as .mid. <b>Export → Save what I just played</b> exports the last 5 minutes of live playing without pressing Record: the app always keeps them in memory. Pieces you open are kept under <b>Open → Recent</b>, in this browser only.</p>
+        <p><b>Record</b> captures the live performance (keyboard, mouse, MIDI). When you stop, the take is kept under <b>Open → Recent</b>, in this browser only; <b>Export</b> plays it back or saves it as .mid. <b>Export → Save what I just played</b> covers the last 5 minutes of live playing even without pressing Record. <b>Piece as WAV</b> renders the piece with the current sound, at 24 or 16 bits.</p>
         <p><b>MIDI keyboard</b> is now a menu: pick which devices feed the app and which single channel to listen to. With a <b>61/76-key</b> controller, set its size in Settings → View: the keyboard view highlights the physical range and the MIDI input is transposed by octaves.</p>
         <p><b>Wait</b> (hourglass ⧗ in the transport): the piece stops at each attack and waits until you play its notes; chords release when all their notes have been played. Ideal to learn a piece with a MIDI keyboard.</p>
-        <p><b>Settings → View → Keyboard</b> switches to a flat 88-key view: no 3D, very light on the GPU (fewer audio glitches and less battery). Notes you played rise like a piano roll coloured by velocity, upcoming notes fall onto the keys, and the panel at the top right shows the last velocity and the pedals (touch them to press).</p>
-        <p><b>Settings → Audio latency</b>: <i>Low</i> for playing, <i>Balanced</i> for weaker devices; the actual round-trip in ms is next to the voice counter. <b>Live velocity → Calibrate</b>: play your softest and your loudest note, and your dynamic range is stretched over the full one; <i>Light/Medium/Heavy</i> change the response curve, <i>Fixed velocity</i> ignores touch.</p>
+        <p><b>Settings → View → Keyboard</b> switches to a flat keyboard: no 3D, very light on the GPU (fewer audio glitches and less battery). Notes you played rise like a piano roll coloured by velocity, upcoming notes fall onto the keys, and the panel at the top right shows the last velocity and the pedals (touch them to press). On a phone the keys are enlarged: drag the small keyboard above them to move, or show all 88 with the button beside the view switch.</p>
+        <p><b>Settings → Audio latency</b>: <i>Low</i> for playing, <i>Balanced</i> for weaker devices; the actual latency in ms is at the top of Settings. <b>Live velocity → Calibrate</b>: play your softest and your loudest note, and your dynamic range is stretched over the full one; <i>Light/Medium/Heavy</i> change the response curve, <i>Fixed velocity</i> ignores touch.</p>
         <p><b>Library</b> (<b>Open → Library</b>): over 30,000 public-domain piano pieces (PDMX CC0/PDM transcriptions + Mutopia Project editions, CC BY-SA) you can search, filter and play on the spot. Pieces open like any file and land in <b>Recent</b>. Licenses and sources: <code>lib/LICENSES.txt</code>.</p>
-        <p><b>A/B</b> loop a section; the <b>metronome</b> accents the first beat. In the <b>Score</b>: click = jump there, drag = scroll, double-click = follow again.</p>
+        <p><b>Practice</b> (Settings → Practice): transpose the piece, count in one bar before it starts, and let an <b>A/B</b> section speed up a little at every loop until it reaches full tempo. The <b>metronome</b> follows the bars of the piece, or your own tempo when nothing is playing. Under <b>Tracks and hands</b>, <b>S</b> plays one hand alone and the slider balances it.</p>
+        <p><b>Score</b>: click = jump there, drag or wheel = look around (it follows the music again after a few seconds). Bars, key signature and beams come from the file; free-tempo recordings show notes only.</p>
+        <p><b>Presets</b>: adjust the sound, then <b>Save as…</b> keeps it with your name. <b>Copy link</b> shares the sound and, for library pieces, the piece itself with key, tempo and A-B section.</p>
       </section>
       <section>
         <h3>The engines</h3>
@@ -226,7 +256,7 @@
       </select></label>
       <span class="libn" id="libCount"></span>
     </div>
-    <div class="dbody lib" id="libList" tabindex="-1" role="list" aria-label="Pieces"></div>
+    <div class="dbody lib" id="libList" tabindex="-1" role="group" aria-label="Pieces"></div>
     <p class="libfoot">Sources: PDMX (CC0 / Public Domain) · Mutopia Project (CC BY-SA) · <a href="lib/LICENSES.txt" target="_blank" rel="noopener">licenses</a></p>
   </dialog>
 
@@ -235,8 +265,8 @@
       <div class="sp-logo">Pianoform</div>
       <div class="sp-sub">Hybrid &amp; physical grand piano</div>
       <p>Recorded notes with physical dampers, pedals and string resonance, or strings, hammers and soundboard computed sample by sample in the browser.</p>
-      <button id="enter" class="btn gold big">Open the lid</button>
-      <div class="sp-load">Tuning…</div>
+      <button id="enter" class="btn gold big" autofocus>Open the lid</button>
+      <div class="sp-load" role="status">Tuning…</div>
       <p class="sp-credit">Samples: <a href="https://www.ir.isas.jaxa.jp/~cyamauch/AccurateSalamander/" target="_blank" rel="noopener">Accurate-Salamander</a> by Chisato Yamauchi (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>), from the <a href="https://archive.org/details/SalamanderGrandPianoV3" target="_blank" rel="noopener">Salamander Grand Piano V3</a> by Alexander Holm (<a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>)</p>
     </div>
   </div>
@@ -244,6 +274,6 @@
   </div>
 
   <script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>
-  <script type="module" src="js/main.js?v=77"></script>
+  <script type="module" src="js/main.js?v=78"></script>
 </body>
 </html>

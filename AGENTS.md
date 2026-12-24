@@ -34,6 +34,8 @@ Sessioni di sola lettura/analisi: niente commit né deploy.
 
 - **CSP di alextech.ai**: `default-src 'self'`, `font-src 'self'`, `connect-src 'self'`. Niente CDN (font, script, librerie): tutto locale, come `fonts/` e `js/vendor/`. Una risorsa esterna funziona in locale ma si rompe online.
 - **Cache**: JS/CSS hanno `max-age` di 1 giorno. Online i `?v=` di `main.js`, `renderer3d.js`, `piano-worklet.js` e la `CACHE` del service worker sono hash calcolati dalla build: per il JS non serve più toccare nulla. **A mano restano i CSS**: modificando `css/style.css` incrementa il suo `?v=N` (in `index.html` e in `CORE` di `sw.js`) e la costante `CACHE` di `sw.js`. I `?v=` dei sorgenti in `js/` servono solo in locale.
+- **Campioni, risposte, font e brani** stanno nella cache `pianoform-media-1`, che sopravvive agli aggiornamenti e non viene mai ricontrollata: se cambia il *contenuto* di un file già pubblicato, cambiarne il `?v=` (o il nome) oppure il numero di `MEDIA` in `sw.js`.
+- Un nuovo modulo in `js/` importato da `main.js` va aggiunto a `CORE` di `sw.js` e alla lista dei moduli tolti dal precache in `scripts/build.mjs`.
 - Il service worker ha scope `/strumenti/pianoform/` (percorsi relativi `./`): mantenere tutti i percorsi relativi, mai assoluti.
 
 ## Verifica nel browser

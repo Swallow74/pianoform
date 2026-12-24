@@ -289,7 +289,7 @@ async function sampleData(ctx) {
 export function ensureSamples(g) {
   if (!g.smpReady) g.smpReady = sampleData(g.ctx).then(d => {
     g.node.port.postMessage({ type: 'samples', ...d }, d.data.flat().map(a => a.buffer));
-  }).catch(e => { console.warn('Campioni non disponibili: resta il modello fisico', e); g.smpReady = null; smpProgress.total = 0; });
+  }).catch(e => { console.warn('Campioni non disponibili: resta il modello fisico', e); g.smpReady = null; smpProgress.total = 0; smpProgress.failed = true; });
   return g.smpReady;
 }
 
@@ -331,20 +331,29 @@ export function applyMix(g, P) {
   g.master.gain.setTargetAtTime(P.volume * 1.05, t, 0.03); // livello medio pari al riferimento: il limitatore resta di sicurezza
 }
 
-// WAV PCM 16 bit stereo
-export function encodeWav(buf) {
-  const n = buf.length, ch = buf.numberOfChannels, fs = buf.sampleRate;
-  const out = new DataView(new ArrayBuffer(44 + n * ch * 2));
+// WAV PCM a 16 o 24 bit, con titolo e programma nei metadati. A 16 bit si aggiunge il dither triangolare: senza, le code
+// che si spengono finiscono in un gracchio invece che nel silenzio.
+export function encodeWav(buf, bits = 16, title = '') {
+  const n = buf.length, ch = buf.numberOfChannels, fs = buf.sampleRate, B = bits / 8, size = n * ch * B;
+  const info = [['ISFT', 'Pianoform'], ...(title ? [['INAM', title]] : [])].map(([id, s]) => {
+    const b = [...new TextEncoder().encode(s), 0]; if (b.length & 1) b.push(0);
+    return [id, b];
+  });
+  const list = 4 + info.reduce((a, [, b]) => a + 8 + b.length, 0), pad = size & 1;
+  const out = new DataView(new ArrayBuffer(44 + 8 + list + size + pad));
   const w = (o, s) => [...s].forEach((c, i) => out.setUint8(o + i, c.charCodeAt(0)));
-  w(0, 'RIFF'); out.setUint32(4, 36 + n * ch * 2, true); w(8, 'WAVEfmt ');
+  w(0, 'RIFF'); out.setUint32(4, out.byteLength - 8, true); w(8, 'WAVEfmt ');
   out.setUint32(16, 16, true); out.setUint16(20, 1, true); out.setUint16(22, ch, true);
-  out.setUint32(24, fs, true); out.setUint32(28, fs * ch * 2, true); out.setUint16(32, ch * 2, true);
-  out.setUint16(34, 16, true); w(36, 'data'); out.setUint32(40, n * ch * 2, true);
-  const data = [...Array(ch)].map((_, c) => buf.getChannelData(c));
-  let o = 44;
-  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++, o += 2) {
-    const s = Math.max(-1, Math.min(1, data[c][i]));
-    out.setInt16(o, s * 32767, true);
+  out.setUint32(24, fs, true); out.setUint32(28, fs * ch * B, true); out.setUint16(32, ch * B, true); out.setUint16(34, bits, true);
+  let o = 36;
+  w(o, 'LIST'); out.setUint32(o + 4, list, true); w(o + 8, 'INFO'); o += 12;
+  for (const [id, b] of info) { w(o, id); out.setUint32(o + 4, b.length, true); b.forEach((v, i) => out.setUint8(o + 8 + i, v)); o += 8 + b.length; }
+  w(o, 'data'); out.setUint32(o + 4, size, true); o += 8;
+  const data = [...Array(ch)].map((_, c) => buf.getChannelData(c)), top = 2 ** (bits - 1) - 1;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++, o += B) {
+    const x = data[c][i], d = bits === 16 && x ? Math.random() - Math.random() : 0;
+    const v = Math.max(-top - 1, Math.min(top, Math.round(x * top + d)));
+    if (B === 2) out.setInt16(o, v, true); else { out.setUint16(o, v & 0xffff, true); out.setInt8(o + 2, v >> 16); }
   }
   return new Blob([out], { type: 'audio/wav' });
 }

@@ -62,7 +62,7 @@ write('index.html', sub(fs.readFileSync(path.join(root, 'index.html'), 'utf8'), 
 let sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 sw = sub(sub(sub(sw, 'main.js', hM), 'piano-worklet.js', hW), 'renderer3d.js', h3);
 // moduli ormai dentro main.js: fuori dal precache
-sw = sw.replace(/ *'\.\/js\/(halls|model|audio|midi|xml|demo|renderer|keys|score)\.js\?v=\d+',\s*/g, '');
+sw = sw.replace(/ *'\.\/js\/(halls|model|setup|beats|audio|midi|xml|demo|renderer|keys|score)\.js\?v=\d+',\s*/g, '');
 sw = sw.replace(/const CACHE = '([^']+)';/, (_, c) => `const CACHE = '${c}-${hash(hM + hW + h3 + hC)}';`);
 write('sw.js', sw);
 

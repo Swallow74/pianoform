@@ -1,14 +1,15 @@
 // Service worker Pianoform: l'app è statica senza CDN, si può installare e usare offline.
-// Strategia: core pre-cachato all'installazione; per il resto cache-first con
-// riempimento silenzioso dalla rete; navigazione: rete quando c'è, cache se offline.
-const CACHE = 'pianoform-v82';
+// Due cache: CACHE con il codice, nuova a ogni versione; MEDIA con campioni, risposte, font e brani (~60 MB),
+// che sopravvive agli aggiornamenti. I file con ?v= e quelli di MEDIA non cambiano mai: niente richieste di
+// controllo a ogni visita. Navigazione: rete quando c'è, cache se offline.
+const MEDIA = 'pianoform-media-1';      // cambiare solo se cambia il contenuto di un file già pubblicato
+const CACHE = 'pianoform-v83';
 
 const CORE = [
-  './', './index.html', './css/style.css?v=68', './css/fonts.css', './manifest.webmanifest',
-  './fonts/cormorant-garamond.woff2', './fonts/cormorant-garamond-italic.woff2', './fonts/inter.woff2',
-  './js/main.js?v=77', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=61', './js/audio.js?v=65',
-  './js/midi.js?v=63', './js/xml.js?v=64', './js/demo.js?v=59', './js/renderer.js?v=61',
-  './js/renderer3d.js?v=62', './js/keys.js?v=2', './js/score.js?v=61',
+  './', './index.html', './css/style.css?v=69', './css/fonts.css', './manifest.webmanifest',
+  './js/main.js?v=78', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=61', './js/audio.js?v=66',
+  './js/setup.js?v=1', './js/beats.js?v=1', './js/midi.js?v=64', './js/xml.js?v=65', './js/demo.js?v=60', './js/renderer.js?v=61',
+  './js/renderer3d.js?v=63', './js/keys.js?v=3', './js/score.js?v=62',
   './js/vendor/three.module.min.js', './js/vendor/midi-file.js',
   './js/vendor/addons/RoundedBoxGeometry.js',
   './js/vendor/addons/controls/OrbitControls.js',
@@ -22,21 +23,36 @@ const CORE = [
   './js/vendor/addons/shaders/CopyShader.js',
   './js/vendor/addons/shaders/LuminosityHighPassShader.js',
   './js/vendor/addons/shaders/OutputShader.js',
-  './ir/sb-bass.wav?v=6', './ir/sb-mid.wav?v=6', './ir/sb-treble.wav?v=6', './ir/CREDITS.txt', './samples/CREDITS.txt',
+  './ir/CREDITS.txt', './samples/CREDITS.txt',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg',
 ];
+const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(self.location.hostname);   // sviluppo: i sorgenti cambiano senza cambiare ?v=
+const CORE_MEDIA = [
+  './fonts/cormorant-garamond.woff2', './fonts/cormorant-garamond-italic.woff2', './fonts/inter.woff2',
+  './ir/sb-bass.wav?v=6', './ir/sb-mid.wav?v=6', './ir/sb-treble.wav?v=6',
+];
+// il catalogo della libreria e le licenze non sono qui: possono cambiare
+const isMedia = (url) => url.href.startsWith(self.registration.scope) && /\/(samples|ir|fonts|lib)\/[^/]+\.(flac|wav|woff2|midi?|mxl|musicxml)$/i.test(url.pathname);
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE);
     await Promise.allSettled(CORE.map(u => c.add(u)));   // un 404 non blocca l'installazione
+    const m = await caches.open(MEDIA);
+    await Promise.allSettled(CORE_MEDIA.map(async u => { if (!await m.match(u)) await m.add(u); }));
     self.skipWaiting();
   })());
 });
 
 self.addEventListener('activate', (e) => {
   e.waitUntil((async () => {
-    for (const k of await caches.keys()) if (k.startsWith('pianoform-') && k !== CACHE) await caches.delete(k);   // le altre sono del sito ospite
+    const keys = (await caches.keys()).filter(k => k.startsWith('pianoform-') && k !== CACHE && k !== MEDIA);   // le altre sono del sito ospite
+    const m = await caches.open(MEDIA);
+    for (const k of keys) {                                // dalle versioni precedenti si recuperano i campioni già scaricati
+      const old = await caches.open(k);
+      for (const r of await old.keys()) if (isMedia(new URL(r.url)) && !await m.match(r)) await m.put(r, await old.match(r)).catch(() => {});
+      await caches.delete(k);
+    }
     await self.clients.claim();
   })());
 });
@@ -53,15 +69,17 @@ self.addEventListener('fetch', (e) => {
     return;
   }
   e.respondWith((async () => {
-    const hit = await caches.match(req);
-    if (hit) { revalidate(req); return hit; }
-    try { const r = await fetch(req); put(CACHE, req, r); return r; }
+    const media = isMedia(url), hit = await caches.match(req);
+    if (hit) { if (!media && (LOCAL || !/[?&]v=/.test(url.search))) revalidate(req); return hit; }
+    try { const r = await fetch(req); put(media ? MEDIA : CACHE, req, r); return r; }
     catch { return new Response('offline', { status: 503 }); }
   })());
 });
 
 async function put(cache, req, res) {
-  if (res && (res.ok || res.type === 'opaque')) (await caches.open(cache)).put(req, res.clone()).catch(() => { /* quota piena: i brani restano scaricabili */ });
+  if (!res?.ok) return;
+  const copy = res.clone();                               // subito: dopo un'attesa la pagina ha già iniziato a leggere la risposta
+  try { await (await caches.open(cache)).put(req, copy); } catch { /* quota piena: i brani restano scaricabili */ }
 }
 async function revalidate(req) {
   try { const r = await fetch(req); put(CACHE, req, r); } catch { /* offline */ }

@@ -47,5 +47,7 @@ export function bachPrelude() {
   controls.push({ t: t + 0.04, cc: 64, v: 0 }, { t: t + 0.09, cc: 64, v: 110 });
   for (const [k, v] of [[36, 60], [48, 56], [64, 58], [67, 58], [72, 64]]) add(k, t + 0.05, 4.5, v, k < 60 ? 1 : 0);
   controls.push({ t: t + 5.2, cc: 64, v: 0 });
-  return finalize(notes, controls, [{ id: 0, name: 'Right hand' }, { id: 1, name: 'Left hand' }]);
+  const song = finalize(notes, controls, [{ id: 0, name: 'Right hand' }, { id: 1, name: 'Left hand' }]);
+  song.grid = Array.from({ length: 35 * 4 }, (_, i) => ({ t: 0.4 + i * 4 * s16, bar: (i >> 2) + 1, beat: i & 3, of: 4 }));
+  return song;
 }

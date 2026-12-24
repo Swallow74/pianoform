@@ -570,7 +570,7 @@ export class PianoView3D {
 
   // ---------- camera ----------
   resize() {
-    const dpr = Math.min(this.quality === 'alta' ? 2 : 1, window.devicePixelRatio || 1);
+    const dpr = Math.min({ alta: 2, media: 1.75, bassa: 1.25 }[this.quality] ?? 2, window.devicePixelRatio || 1);
     const rc = this.cv.getBoundingClientRect();
     this.W = Math.max(1, rc.width); this.H = Math.max(1, rc.height);
     this.r.setPixelRatio(dpr); this.r.setSize(this.W, this.H, false);

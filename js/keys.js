@@ -3,7 +3,8 @@
 // (modalità "impara") e le note già suonate salgono come un piano-roll, colorate
 // per velocity. In alto a destra l'HUD: velocity dell'ultima nota e indicatore dei
 // pedali (cliccabili). Con una tastiera corta (61/76) l'estensione fisica è
-// evidenziata e il resto dei tasti resta attenuato.
+// evidenziata e il resto dei tasti resta attenuato. Con lo zoom (telefoni) si vedono meno
+// tasti, più larghi: la striscia sopra i tasti è la tastiera intera e si trascina.
 // L'interfaccia è la stessa delle viste piano (flash/keyPoint/hitKey/hitPedal/draw),
 // così main.js non fa differenza tra le tre.
 
@@ -36,7 +37,15 @@ export class KeysView {
     this.vel = 0; this.velAge = 9; this.velCol = VEL_COL[84];
     this.engineText = '';
     this.pulse = 0;
+    this.zoom = false; this.first = null;     // zoom: primo tasto bianco visibile (anche frazionario)
+    this.panned = -9; this.glide = false;     // istante dell'ultimo spostamento a mano; inseguimento in corso
+    canvas.addEventListener('wheel', (e) => { if (this.zoom) { this.pan(this.first + (e.deltaX || e.deltaY) / this.ww); e.preventDefault(); } }, { passive: false });
   }
+
+  setZoom(on) { this.zoom = !!on; if (this.W) this.layout(); }
+  pan(first) { this.first = first; this.panned = this.clock; this.glide = false; this.layout(); }
+  hitMap(x, y) { return this.MH > 0 && y >= this.line && y < this.keysTop; }
+  panTo(x) { this.pan(x / this.W * 52 - this.n / 2); }
 
   setEngine(e) { this.engineText = e === 'physical' ? 'PHYSICAL MODEL' : 'HYBRID'; }
 
@@ -50,11 +59,17 @@ export class KeysView {
 
   layout() {
     const W = this.W, H = this.H;
-    this.PAD = Math.max(6, Math.min(18, W * 0.015));
-    this.KH = Math.max(74, Math.min(200, H * 0.34));
+    const n = this.n = this.zoom ? Math.max(10, Math.min(52, Math.round(W / 38))) : 52;   // tasti bianchi visibili
+    const near = n < 52;
+    this.PAD = near ? 0 : Math.max(6, Math.min(18, W * 0.015));
+    this.KH = Math.max(74, Math.min(near ? 230 : 200, H * (near ? 0.42 : 0.34)));
+    this.MH = near ? 26 : 0;                  // striscia con la tastiera intera
     this.keysTop = H - this.KH;
-    this.horizon = this.keysTop * 0.5;        // sotto: note in arrivo; sopra: scia che sale
-    const ww = (W - 2 * this.PAD) / 52;
+    this.line = this.keysTop - this.MH;       // dove arrivano le note
+    this.horizon = this.line * (near ? 0.3 : 0.5);           // sotto: note in arrivo; sopra: scia che sale
+    if (near) this.first = Math.max(0, Math.min(52 - n, this.first ?? 23 - n * 0.3));   // di partenza il Do centrale
+    this.off = near ? this.first : 0;
+    const ww = (W - 2 * this.PAD) / n;
     this.ww = ww;
     this.keys = [];                           // indice 0..87 -> { m, black, x0, x1, cx, bw? }
     this.whiteAt = [];                        // colonna i (0..51) -> nota MIDI del bianco
@@ -81,7 +96,8 @@ export class KeysView {
     if (y <= this.keysTop + bh) {
       for (const k of this.keys) if (k.black && x >= k.x0 && x <= k.x1) return { m: k.m, vel: Math.round(30 + 90 * u) };
     }
-    let i = Math.floor((x - this.PAD) / this.ww);
+    this.panned = this.clock;                 // chi suona non vuole la tastiera che si sposta sotto le dita
+    let i = Math.floor((x - this.PAD) / this.ww + this.off);
     i = Math.max(0, Math.min(51, i));
     return { m: this.whiteAt[i], vel: Math.round(30 + 90 * u) };
   }
@@ -113,6 +129,7 @@ export class KeysView {
     bg.addColorStop(0, '#0a0908'); bg.addColorStop(1, '#14110d');
     g.fillStyle = bg; g.fillRect(0, 0, W, H);
 
+    if (this.MH) this.followSong(st);
     // chiudi la scia delle note non più tenute; le nuove prendono il tempo visivo corrente
     // (resta fermo con il brano in pausa o in modalità "aspetta", poi riparte con esso)
     for (const r of this.roll) {
@@ -124,9 +141,42 @@ export class KeysView {
     this.drawFall(g, st);
     this.drawHitLine(g);
     this.drawKeys(g, st);
+    if (this.MH) this.drawMap(g, st);
     if (st.win) this.drawWindow(g, st.win);
     this.drawFlashes(g, st);
     this.drawHud(g, st);
+  }
+
+  // zoom: se le note in arrivo stanno fuori dalla parte visibile, la tastiera scivola lì (non mentre la si tocca)
+  followSong(st) {
+    if (!st.playing || !st.song || this.clock - this.panned < 4) { this.glide = false; return; }
+    const { notes, tracks } = st.song;
+    let lo = 0, hi = notes.length, sum = 0, c = 0;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].start < st.now) lo = mid + 1; else hi = mid; }
+    for (let i = lo; i < notes.length && notes[i].start < st.now + this.lookahead; i++) if (tracks[notes[i].ti].on) { sum += (notes[i].k - LOW) * 52 / 88; c++; }
+    if (!c) return;
+    const d = Math.max(0, Math.min(52 - this.n, sum / c - this.n / 2)) - this.first;
+    if (Math.abs(d) > this.n * 0.28) this.glide = true;
+    if (Math.abs(d) < 0.15) this.glide = false;
+    if (this.glide) { this.first += d * Math.min(1, (st.dt || 0.016) * 2.2); this.layout(); }
+  }
+
+  // tastiera intera in miniatura: tasti accesi e riquadro della parte visibile
+  drawMap(g, st) {
+    const y = this.line, h = this.MH, u = this.W / 52;
+    g.fillStyle = '#0c0a08'; g.fillRect(0, y, this.W, h);
+    let wi = 0;
+    for (let m = LOW; m < LOW + KEYS; m++) {
+      const k = m - LOW, black = isBlack(m), on = st.keys[k];
+      const x = black ? wi * u - u * 0.3 : wi * u + 0.5, w = black ? u * 0.6 : u - 1;
+      if (!black) wi++;
+      g.fillStyle = on ? st.keyColor?.[k] || '#e3c27a' : black ? '#0c0a08' : 'rgba(236,228,212,0.42)';
+      g.fillRect(x, y + 4, w, black ? (h - 8) * 0.6 : h - 8);
+    }
+    g.fillStyle = 'rgba(8,6,4,0.5)';
+    const a = this.first * u, b = (this.first + this.n) * u;
+    g.fillRect(0, y, a, h); g.fillRect(b, y, this.W - b, h);
+    g.strokeStyle = 'rgba(243,217,152,0.95)'; g.lineWidth = 1.6; rr(g, a + 1, y + 1.5, b - a - 2, h - 3, 4); g.stroke();
   }
 
   // scia delle note suonate: barre che salgono dal livello d'orizzonte, colore = velocity
@@ -153,7 +203,7 @@ export class KeysView {
   drawFall(g, st) {
     if (!st.song) return;
     const { notes, tracks, maxDur } = st.song, t = st.now, LA = Math.max(0.6, this.lookahead);
-    const yAt = (tt) => this.keysTop - Math.min(1, Math.max(0, (tt - t) / LA)) * (this.keysTop - this.horizon);
+    const yAt = (tt) => this.line - Math.min(1, Math.max(0, (tt - t) / LA)) * (this.line - this.horizon);
     let lo = 0, hi = notes.length;                                 // déjà jouées: restano solo nella scia
     while (lo < hi) { const mid = (lo + hi) >> 1; if (notes[mid].start < t - maxDur) lo = mid + 1; else hi = mid; }
     for (let i = lo; i < notes.length; i++) {
@@ -181,7 +231,7 @@ export class KeysView {
 
   drawHitLine(g) {
     g.strokeStyle = 'rgba(232,196,112,0.5)'; g.lineWidth = 1.5;
-    g.beginPath(); g.moveTo(0, this.keysTop - 0.5); g.lineTo(this.W, this.keysTop - 0.5); g.stroke();
+    g.beginPath(); g.moveTo(0, this.line - 0.5); g.lineTo(this.W, this.line - 0.5); g.stroke();
     g.strokeStyle = 'rgba(236,228,212,0.09)'; g.lineWidth = 1;
     g.beginPath(); g.moveTo(0, this.horizon + 0.5); g.lineTo(this.W, this.horizon + 0.5); g.stroke();
   }
@@ -195,7 +245,7 @@ export class KeysView {
     g.fillStyle = bed; g.fillRect(0, keysTop, this.W, KH);
     // Do中央 e ottave: guida verticale debole
     g.strokeStyle = 'rgba(255,240,200,0.05)'; g.lineWidth = 1;
-    for (const key of this.keys) if (!key.black && key.m % 12 === 0) { g.beginPath(); g.moveTo(key.x0 + 0.5, this.horizon); g.lineTo(key.x0 + 0.5, keysTop); g.stroke(); }
+    for (const key of this.keys) if (!key.black && key.m % 12 === 0) { g.beginPath(); g.moveTo(key.x0 + 0.5, this.horizon); g.lineTo(key.x0 + 0.5, this.line); g.stroke(); }
     for (const key of this.keys) {
       if (key.black) continue;
       const k = key.m - LOW, d = this.depth[k], col = st.keyColor && st.keyColor[k] ? hexRgb(st.keyColor[k]) : null;
@@ -260,14 +310,28 @@ export class KeysView {
       const key = this.keys[f.k], age = Math.max(0, st.now - f.t);
       const a = (1 - age / 0.5) * (0.35 + f.v / 200);
       g.fillStyle = rgba(f.c, a);
-      rr(g, key.black ? key.x0 : key.x0 + 1, this.keysTop, (key.black ? key.bw : key.x1 - key.x0) - 2, this.KH * 0.4, 3);
+      rr(g, key.black ? key.x0 : key.x0 + 1, this.keysTop + (key.black ? 0 : this.KH * 0.57), (key.black ? key.bw : key.x1 - key.x0) - 2, this.KH * 0.4, 3);
       g.fill();
     }
   }
 
   // pannello: velocity dell'ultima nota + indicatori dei pedali (cliccabili)
   drawHud(g, st) {
-    const W = this.W, x1 = W - 14, w = 178, x0 = x1 - w, y0 = 12, h = 58;
+    // poco spazio: restano solo i pedali, grandi abbastanza per un dito
+    if (this.W < 620 || this.line < 170) {
+      const ped = st.pedals || {}, col = this.H < 340, s = col ? 36 : 38;     // telefono in orizzontale: in colonna, accanto allo spartito
+      this.pedalHits = [];
+      [['una', 'una'], ['sost', 'sost'], ['sustain', 'sust']].forEach(([key, t], i) => {
+        const on = (ped[key] || 0) > 0.05, x = col ? this.W - s - 8 : this.W - 12 - (3 - i) * (s + 8) + 8, top = col ? 4 + i * (s + 4) : (st.top || 0) + 10;
+        g.fillStyle = on ? 'rgba(255,214,120,0.95)' : 'rgba(20,17,13,0.8)'; rr(g, x, top, s, s, 9); g.fill();
+        g.strokeStyle = 'rgba(227,194,122,0.3)'; g.lineWidth = 1; g.stroke();
+        g.fillStyle = on ? '#241703' : 'rgba(236,228,212,0.75)';
+        g.font = '600 11px Inter, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(t, x + s / 2, top + s / 2 + 0.5);
+        this.pedalHits.push({ key, x0: x - 4, x1: x + s + 4, y0: top - 2, y1: top + s + 2 });
+      });
+      return;
+    }
+    const W = this.W, x1 = W - 14, w = 178, x0 = x1 - w, y0 = 12 + (st.top || 0), h = 58;
     g.fillStyle = 'rgba(12,10,8,0.72)';
     rr(g, x0, y0, w, h, 10); g.fill();
     g.strokeStyle = 'rgba(227,194,122,0.22)'; g.lineWidth = 1; g.stroke();
@@ -310,7 +374,7 @@ export class KeysView {
   }
 }
 
-function PADx(v, i) { return v.PAD + i * v.ww; }
+function PADx(v, i) { return v.PAD + (i - v.off) * v.ww; }
 
 // Rettangolo arrotondato (i rulli hanno spigoli morbidi, niente bagliori costosi)
 function rr(g, x, y, w, h, r) {

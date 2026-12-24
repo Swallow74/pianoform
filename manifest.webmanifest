@@ -1,4 +1,5 @@
 {
+  "id": "./index.html",
   "name": "Pianoform · Hybrid & physical grand piano",
   "short_name": "Pianoform",
   "description": "Hybrid and physically modelled grand piano simulator: sampled notes with physical dampers, pedals and sympathetic resonance, or waveguide strings with nonlinear hammers and measured soundboard; MIDI and MusicXML player.",
@@ -9,8 +10,47 @@
   "background_color": "#070605",
   "theme_color": "#0d0b09",
   "icons": [
-    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": [
+    "music",
+    "education",
+    "entertainment"
+  ],
+  "launch_handler": {
+    "client_mode": "focus-existing"
+  },
+  "file_handlers": [
+    {
+      "action": "./index.html",
+      "accept": {
+        "audio/midi": [
+          ".mid",
+          ".midi"
+        ],
+        "application/vnd.recordare.musicxml+xml": [
+          ".musicxml"
+        ],
+        "application/vnd.recordare.musicxml": [
+          ".mxl"
+        ]
+      }
+    }
   ]
 }

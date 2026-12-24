@@ -50,17 +50,19 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/halls.js` | quattro sale calcolate × quattro posti (Settings → Room → Hall): sorgenti immagine per le prime riflessioni, coda dalla teoria statistica (Eyring, Barron); rapporto diretto/riverbero dato dal calcolo. Default: la sala semplice di `audio.js` |
 | `js/midi.js` | parser MIDI (formato 0/1/2), normalizzazione delle velocità e scrittore SMF per l'export delle esecuzioni |
 | `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi e dinamiche |
-| `js/score.js` | spartito scorrevole sincronizzato: due righi, note attive in colore, clic = seek |
+| `js/score.js` | spartito scorrevole: `engrave()` decide righi, alterazioni (valide fino alla stanghetta), accordi e travature; `ScoreView` disegna chiavi, armatura, battute e note attive in colore; clic = vai lì |
+| `js/beats.js` | griglia delle battute (`song.grid`: istante, battuta, movimento), da MIDI metrici e MusicXML; usata da spartito, metronomo, battuta a vuoto e contatore |
+| `js/setup.js` | cursori del suono con i loro limiti, pulizia delle configurazioni salvate o ricevute, preset, collegamento condivisibile |
 | `js/renderer3d.js` | vista 3D three.js: cassa in lacca nera o vetro (Regolazioni → View → Finish), telaio in ghisa con fori e barre, caviglie, corde cilindriche deformate nel vertex shader (vibrazione e impulso che le percorre), onde sulla tavola, smorzatori, tasti e pedali 3D, ombre, riflessi da studio, bloom; tasto destro ruota, rotella avvicina, doppio clic ripristina |
 | `js/renderer.js` | vista 2D su canvas, usata solo se WebGL non è disponibile |
 | `js/keys.js` | vista "Tastiera" (Regolazioni → View): 88 tasti piatti a tutta larghezza su canvas 2D, niente WebGL — le note in arrivo scendono sui tasti (impara), quelle suonate salgono come un piano-roll colorato per velocity, pannello con l'ultima velocity e i pedali cliccabili |
 | `js/engine.js` | il motore come libreria: `Pianoform.create(ctx)` per usarlo in altri progetti |
 | `js/vendor/` | three.js r170 e addon (licenza MIT in `THREE-LICENSE`), parser SMF midi-file 1.2.4 (MIT in `MIDI-FILE-LICENSE`, due ritocchi marcati `[Pianoform]`), locali: nessun CDN |
 | `js/main.js` | interfaccia, riproduzione, registrazione, metronomo, sezione A-B, export WAV/MIDI, collegamento condivisibile, pannello Regolazioni |
-| `sw.js` + `manifest.webmanifest` + `icons/` | PWA: installabile e utilizzabile offline |
+| `sw.js` + `manifest.webmanifest` + `icons/` | PWA: installabile e utilizzabile offline. Due cache: codice (nuova a ogni versione) e `pianoform-media-1` (campioni, risposte, font, brani), che resta tra gli aggiornamenti |
 | `ir/` | risposte all'impulso della tavola armonica (misurate) + `CREDITS.txt` |
 | `samples/` | campioni del motore ibrido (Accurate-Salamander, 240 FLAC, 60 MB) + `CREDITS.txt` |
-| `test/` | test headless: `npm test` (parser MIDI/XML, round-trip SMF, motore, rumore di rilascio, temperamenti) |
+| `test/` | test headless: `npm test` (parser MIDI/XML, battute, trasposizione, spartito, WAV, configurazioni, motore, sale, temperamenti) |
 
 ## Taratura
 
@@ -102,9 +104,10 @@ pedale non viene mai applicato.
 - **Vista Tastiera** (Regolazioni → View → Keyboard): pianoforte piatto a tutta larghezza,
   niente 3D: pesa molto meno sulla GPU (meno glitch audio e meno batteria su tablet e
   portatili). Le note del brano scendono verso i tasti, la scia di ciò che suoni sale come
-  un piano-roll colorato per velocity; in alto a destra velocity dell'ultima nota e pedali.
+  un piano-roll colorato per velocity; in alto a destra velocity dell'ultima nota e pedali. Sul telefono è la
+  vista di partenza, con tasti ingranditi: la tastiera in miniatura si trascina.
 - **Latenza**: Regolazioni → Audio latency (bassa / bilanciata, è il `latencyHint` del
-  contesto); i millisecondi reali sono nella barra in basso. Cambiare valore ricostruisce
+  contesto); i millisecondi reali sono in cima alle regolazioni. Cambiare valore ricostruisce
   il grafo senza ricaricare i campioni.
 - **Velocity dal vivo**: Calibrate (suona il tuo pianissimo e il tuo fortissimo: l'intervallo
   viene steso su tutta la dinamica), curve Light/Medium/Heavy e velocity fissa.
@@ -124,21 +127,24 @@ pedale non viene mai applicato.
 - **Rumore del pedale**: spento di default (`pedNoise` = 0); si riaccende dal
   cursore "Rumore del pedale". Il **rilascio dei tasti** (scatto della molla e
   stridio del feltro sulla corda viva) è attivo: cursore "Rumore di rilascio".
-- **Export WAV**: usa lo stesso grafo della riproduzione, via `OfflineAudioContext`.
+- **Export WAV**: usa lo stesso grafo della riproduzione, via `OfflineAudioContext`; 44,1 o 48 kHz, 24 bit
+  oppure 16 bit con dither triangolare.
+- **Grafica automatica**: con "Graphics quality → automatic" la qualità scende se i fotogrammi sono lenti; a
+  strumento fermo la scena si ridisegna 3 volte al secondo.
 
 ## Studiare
 
-- **Spartito**: pulsante "Spartito" sopra la scena; funziona con MusicXML
-  (attacchi, righi e alterazioni dal file) e con i MIDI (rigo in base all'altezza,
-  diesis e bemolli ricavati dall'armatura del file, o stimata dalle note, e dal contesto).
-  Clic = vai al punto, trascina = scorri, doppio clic = torna a seguire.
+- **Spartito**: pulsante "Score"; chiavi, armatura, stanghette e travature da MusicXML e dai MIDI
+  a tempo (le esecuzioni libere mostrano solo le note). Clic = vai al punto, trascina o rotella =
+  scorri; dopo 4 s torna a seguire la musica.
 - **Sezione A-B**: A segna l'inizio, B la fine e mette in ripetizione; il pulsante
-  loop alterna spento → tutto il brano → A-B.
-- **Metronomo**: pulsante a forma di metronomo, 40–208 bpm, accento sul primo movimento.
-- **Registra / Esporta MIDI**: ciò che suoni (tastiera del computer, mouse, MIDI in)
-  viene catturato e salvato come Standard MIDI File formato 1.
-- **Copia link**: l'assetto dello strumento (cursori, temperamento, eventuale A-B)
-  finisce nell'indirizzo `#p=…`: chi apre il link suona il tuo stesso pianoforte.
+  loop alterna spento → tutto il brano → A-B. "Speed up at every loop" alza il tempo a ogni giro fino al 100%.
+- **Trasposizione** (±12 semitoni) del brano, armatura compresa; si azzera al brano successivo.
+- **Metronomo**: mentre il brano suona segue le sue battute, altrimenti 40–208 bpm. Battuta a vuoto opzionale.
+- **Mani**: ogni traccia ha solo (S) e un cursore per la dinamica.
+- **Registra**: ogni ripresa finisce in Open → Recent e si riascolta com'è stata suonata; Export la salva in .mid.
+- **Copia link**: suono e, per i brani della libreria, anche brano, tempo, tonalità e sezione A-B,
+  nell'indirizzo `#p=…`. I valori ricevuti sono limitati ai campi e agli estremi dei cursori.
 
 ## Temperamenti
 

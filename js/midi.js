@@ -1,6 +1,7 @@
 // Parser Standard MIDI File (formato 0/1/2) -> note e pedali in secondi.
 
 import parseMidiFile from './vendor/midi-file.js';
+import { gridOf, isMetric } from './beats.js?v=1';
 
 export const TRACK_COLORS = ['#e8b14c', '#5fc4d6', '#e5738a', '#9b8cf2', '#7fd18b', '#f08a4b', '#d9d27a', '#6aa0f7'];
 
@@ -26,7 +27,7 @@ export function parseMidi(buffer) {
   const { format } = mf.header, div = smf[12] << 8 | smf[13];
 
   const evs = []; // {tick, ord, tr, kind, ...}
-  const names = [];
+  const names = [], sigs = [];
   const txt = (s) => s.trim() || null;   // midi-file decodifica i testi byte per byte (latin1)
   let title = null, copyright = null;
   let ord = 0;
@@ -40,6 +41,7 @@ export function parseMidi(buffer) {
       else if (e.type === 'controller' && e.value !== undefined)
         evs.push({ tick, ord: ord++, tr: t, ch: e.channel, kind: 'cc', cc: e.controllerType, v: e.value });
       else if (e.type === 'setTempo' && e.microsecondsPerBeat > 0) evs.push({ tick, ord: ord++, kind: 'tempo', us: e.microsecondsPerBeat });
+      else if (e.type === 'timeSignature' && e.numerator > 0 && e.denominator > 0) sigs.push({ tick, num: e.numerator, den: e.denominator });
       else if (e.type === 'keySignature' && Math.abs(e.key) <= 7) evs.push({ tick, ord: ord++, kind: 'key', fifths: e.key });
       else if (e.type === 'trackName' || e.type === 'instrumentName') {
         if (!names[t]) names[t] = e.text.trim();
@@ -55,12 +57,12 @@ export function parseMidi(buffer) {
   const smpte = div & 0x8000;
   const tps = smpte ? (256 - (div >> 8)) * (div & 0xff) : 0;
   let us = 500000, lastTick = 0, sec = 0;
-  const notes = [], controls = [], keys = [], open = new Map();
+  const notes = [], controls = [], keys = [], open = new Map(), map = [{ tick: 0, sec: 0, us }], onTicks = [];
   const used = new Set();
   for (const e of evs) {
     sec += smpte ? (e.tick - lastTick) / tps : (e.tick - lastTick) * us / 1e6 / div;
     lastTick = e.tick;
-    if (e.kind === 'tempo') { us = e.us; continue; }
+    if (e.kind === 'tempo') { us = e.us; map.push({ tick: e.tick, sec, us }); continue; }
     if (e.kind === 'key') { keys.push({ t: sec, fifths: e.fifths }); continue; }
     if (e.ch === 9) continue; // batteria
     if (e.kind === 'cc') {
@@ -75,14 +77,37 @@ export function parseMidi(buffer) {
     if (prev) { prev.end = Math.max(prev.start + 0.03, sec); open.delete(key); }
     if (e.kind === 'on') {
       const n = { k, v: e.v, start: sec, end: sec + 0.5, tr: e.tr, ch: e.ch };
-      notes.push(n); open.set(key, n); used.add(e.tr);
+      notes.push(n); open.set(key, n); used.add(e.tr); onTicks.push(e.tick);
     }
   }
   for (const n of open.values()) n.end = Math.max(n.start + 0.3, sec);
   const song = finalize(notes, controls, [...used].sort((a, c) => a - c).map(t => ({ id: t, name: names[t] || `Track ${t + 1}` })), format, keys);
   song.title = title;            // meta 0x03 della traccia 0: il nome del brano, quando c'è
   song.copyright = copyright;    // meta 0x02
+  if (!smpte && isMetric(onTicks, div)) song.grid = midiGrid(sigs, map, div, lastTick);
   return song;
+}
+
+// battute dai cambi di metro (4/4 finché il file non dice altro)
+function midiGrid(sigs, map, div, endTick) {
+  const secAt = (q) => {
+    const tick = q * div;
+    let lo = 0, hi = map.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (map[m].tick <= tick) lo = m + 1; else hi = m; }
+    const p = map[Math.max(0, lo - 1)];
+    return p.sec + (tick - p.tick) * p.us / 1e6 / div;
+  };
+  sigs.sort((a, b) => a.tick - b.tick);
+  const bars = [];
+  let num = 4, den = 4, tick = 0, i = 0;
+  while (tick < endTick && bars.length < 20000) {
+    while (i < sigs.length && sigs[i].tick <= tick + 1) ({ num, den } = sigs[i++]);
+    const full = Math.max(1, num * 4 / den * div);
+    const len = i < sigs.length ? Math.min(full, sigs[i].tick - tick) : full;   // il cambio di metro apre una battuta
+    bars.push({ q: tick / div, len: len / div, num, den, no: bars.length + 1 });
+    tick += len;
+  }
+  return gridOf(bars, secAt);
 }
 
 // Armatura (numero di quinte, bemolli negativi) che lascia meno durata fuori dalla scala.
@@ -98,12 +123,14 @@ function detectFifths(notes) {
   return best;
 }
 
+// Do maggiore è anche ciò che molti programmi scrivono senza saperlo: da solo non fa testo
+const keySigs = (notes, keys = []) => keys.some(k => k.fifths) ? keys : [{ t: 0, fifths: detectFifths(notes) }];
+
 // Grafia delle note sulla linea delle quinte (… Si♭ Fa Do Sol … Fa♯ …): tra le enarmoniche vince la più
 // vicina al centro, che è in parte l'armatura e in parte il contesto locale (così Sol♯ in Mi7 ma La♭ in Fa minore).
 // Scrive n.alt (-2…2); le note che ce l'hanno già (MusicXML) restano come sono. Note ordinate per inizio.
 export function spell(notes, keys = []) {
-  // Do maggiore è anche ciò che molti programmi scrivono senza saperlo: da solo non fa testo
-  if (!keys.some(k => k.fifths)) keys = [{ t: 0, fifths: detectFifths(notes) }];
+  keys = keySigs(notes, keys);
   const near = (k, c) => { const q = 7 * (k % 12); return q + 12 * Math.round((c - q) / 12); };
   let ki = 0;
   const centre = notes.map((n) => {
@@ -130,6 +157,7 @@ export function finalize(notes, controls, tracks, format = 1, keys) {
     if (p && p.end > n.start - 0.004) p.end = Math.max(p.start + 0.02, n.start - 0.004);
     last.set(n.k, n);
   }
+  keys = keySigs(notes, keys);
   spell(notes, keys);
   controls.sort((a, c) => a.t - c.t);
   const idx = new Map(tracks.map((t, i) => [t.id, i]));
@@ -142,7 +170,23 @@ export function finalize(notes, controls, tracks, format = 1, keys) {
     duration = Math.max(duration, n.end);
   }
   for (const c of controls) duration = Math.max(duration, c.t);
-  return { notes, controls, tracks, maxDur, duration: duration + 1.5, format };
+  return { notes, controls, tracks, maxDur, duration: duration + 1.5, format, keys };
+}
+
+// Trasposizione per lo studio: sposta le note di `st` semitoni rispetto all'originale (non si accumula), piega di
+// un'ottava ciò che esce dalla tastiera e riscrive alterazioni e armatura. Con 0 torna tutto com'era.
+export function transposeSong(song, st) {
+  const keys = song.keys0 || (song.keys0 = song.keys);
+  for (const n of song.notes) {
+    if (n.k0 === undefined) { n.k0 = n.k; n.alt0 = n.alt; }
+    n.k = n.k0 + st;
+    while (n.k < 21) n.k += 12;
+    while (n.k > 108) n.k -= 12;
+    n.alt = st ? undefined : n.alt0;
+  }
+  song.keys = st ? keys.map(k => ({ t: k.t, fifths: ((k.fifths + 7 * st + 6) % 12 + 12) % 12 - 6 })) : keys;
+  if (st) spell(song.notes, song.keys);
+  song.transpose = st;
 }
 
 // Pedale di sostenuto automatico: molti MIDI (soprattutto di Internet) non contengono

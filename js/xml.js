@@ -5,7 +5,8 @@
 // note di grazia (ignorate), <sound tempo>, <dynamics> come velocità di default quando
 // il file non contiene <velocity>, <transpose> cromatico, <part-name>.
 
-import { finalize } from './midi.js?v=63';
+import { finalize } from './midi.js?v=64';
+import { gridOf } from './beats.js?v=1';
 
 const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 const DYN = { pianississimo: 24, pianissimo: 32, 'ppp': 32, pp: 44, p: 58, mp: 70, mf: 84, f: 100, 'sfz': 106, ff: 114, fff: 124, 'forte-piano': 80 };
@@ -104,18 +105,21 @@ export function parseMusicXml(text) {
 
   const qnotes = [];                 // {q0,q1,midi,v,tr,staff,acc,ti}
   const tempos = [{ q: 0, bpm: 120 }];
-  const trackDefs = [];
+  const trackDefs = [], bars = [], keySig = [];
 
   kids(root, 'part').forEach((pe, pi) => {
-    let divisions = 1, transpose = 0, dynV = 84, staves = 1, maxStaffSeen = 1;
+    let num4 = 4, den4 = 4, divisions = 1, transpose = 0, dynV = 84, staves = 1, maxStaffSeen = 1;
     const measures = kids(pe, 'measure');
     let base = 0;                     // quarter assoluti all'inizio della battuta
     const open = new Map();           // chiave rigo*256+midi → nota da legare
     for (const me of measures) {
-      let pos = 0, chordAt = 0;
+      let pos = 0, chordAt = 0, len = 0;
       for (const e of kids(me)) {
         if (e.t === 'attributes') {
           const d = tag(e, 'divisions'); if (d) divisions = num(d, divisions);
+          const tm = tag(e, 'time'), ky = tag(e, 'key');
+          if (tm && tag(tm, 'beats')) { num4 = txt(tag(tm, 'beats')).split('+').reduce((a, b) => a + (+b || 0), 0) || 4; den4 = num(tag(tm, 'beat-type'), 4) || 4; }
+          if (ky && tag(ky, 'fifths') && !pi) keySig.push({ q: base + pos, fifths: Math.max(-7, Math.min(7, num(tag(ky, 'fifths'), 0))) });
           const st = tag(e, 'staves'); if (st) staves = Math.max(staves, num(st, 1));
           const tr = tag(e, 'transpose');
           if (tr && tag(tr, 'chromatic') != null) transpose = num(tag(tr, 'chromatic'), 0);
@@ -135,7 +139,7 @@ export function parseMusicXml(text) {
           const staff = Math.max(1, num(tag(e, 'staff'), 1));
           maxStaffSeen = Math.max(maxStaffSeen, staff);
           const start = isChord ? chordAt : base + pos;
-          if (!isChord) { chordAt = base + pos; pos += d; }
+          if (!isChord) { chordAt = base + pos; pos += d; len = Math.max(len, pos); }
           const end = (isChord ? base + pos : start + d);
           if (rest) continue;
           const p = tag(e, 'pitch');
@@ -150,17 +154,22 @@ export function parseMusicXml(text) {
           const key = staff * 256 + midi;
           const tieEnds = kids(e, 'tie').some(t => t.a.type === 'stop' || t.a.type === 'both');
           const tieStarts = kids(e, 'tie').some(t => t.a.type === 'start' || t.a.type === 'both');
-          if (tieEnds && open.has(key)) {
-            open.get(key).q1 = Math.max(open.get(key).q1, start);       // legatura: nessuna ribattuta
-            if (!tieStarts) { open.delete(key); continue; }
+          // legatura di valore: la prima nota dura fino alla fine di questa, senza ribattuta (anche se cambia rigo)
+          const from = tieEnds && [key, key - 256, key + 256].find(q => open.has(q) && Math.abs(open.get(q).q1 - start) < 1e-3);
+          if (from) {
+            const n = open.get(from);
+            n.q1 = Math.max(n.q1, end); open.delete(from);
+            if (tieStarts) open.set(key, n);
+            continue;
           }
-          if (tieStarts && !isChord) open.delete(key);                  // una legatura per volta per rigo
           const n = { q0: start, q1: end, midi, v, tr: pi, staff, alt: transpose % 12 ? undefined : Math.max(-2, Math.min(2, alt)) };   // strumento traspositore: grafia da ricalcolare
           qnotes.push(n);
           if (tieStarts) open.set(key, n);
         }
       }
-      base += Math.max(pos, 0);
+      len = Math.max(len, pos);
+      if (!pi && len > 0) bars.push({ q: base, len, num: num4, den: den4, no: parseInt(me.a.number) || (me.a.number === '0' ? 0 : bars.length + 1) });
+      base += len;
     }
     trackDefs.push({ pi, staves: maxStaffSeen, name: partNames.get(pe.a.id) || names.get(pe.a.idRef) || (kids(pl, 'score-part').length > 1 ? `Part ${pi + 1}` : 'Piano') });
   });
@@ -193,7 +202,8 @@ export function parseMusicXml(text) {
     const ti = trOf.get(n.tr + ':' + staff);
     notes.push({ k: n.midi, v: n.v, start: secAt(n.q0), end: Math.max(secAt(n.q0) + 0.05, secAt(n.q1)), tr: ti, ch: staff - 1, staff, alt: n.alt });
   }
-  const song = finalize(notes, [], tracks, 0);
+  const song = finalize(notes, [], tracks, 0, keySig.map(k => ({ t: secAt(k.q), fifths: k.fifths })));
+  if (bars.length) song.grid = gridOf(bars, secAt);
   song.score = { staves: trackDefs.some(t => t.staves > 1) ? 2 : 1, title: title || null, composer: composer ? txt(composer) : null };
   song.raw = [];
   return song;

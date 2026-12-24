@@ -6,7 +6,7 @@
 //   await p.setParams({ temper: 'werckmeister', a4: 430 });   // ridisegna le corde
 //
 // Il grafo (corde → tavola → sala → limitatore) è già collegato a ctx.destination.
-import { buildGraph, applyMix, workletParams, roomBuffer, ensureSamples, cutTails } from './audio.js?v=65';
+import { buildGraph, applyMix, workletParams, roomBuffer, ensureSamples, cutTails } from './audio.js?v=66';
 import { DEFAULTS, designAll } from './model.js?v=62';
 
 const DESIGN_KEYS = ['a4', 'temper', 'persp', 'stretch', 'inharm', 'detune', 'hardness', 'sustain', 'bright',

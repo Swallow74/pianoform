@@ -45,7 +45,7 @@ test('divisioni, tempo, accordi, legature e backup', () => {
   assert.equal(Fs.length, 1, 'la nota legata non viene ribattuta');
   assert.ok(Math.abs(C.start) < 1e-6 && Math.abs(C.end - 2) < 0.01, '60 bpm: due quarti = 2 s');
   assert.equal(E.start, C.start, 'accordo: stesso attacco');
-  assert.ok(Math.abs(Fs[0].start - 2) < 0.01 && Math.abs(Fs[0].end - 3) < 0.01, 'legatura estesa fino allo stop');
+  assert.ok(Math.abs(Fs[0].start - 2) < 0.01 && Math.abs(Fs[0].end - 4) < 0.01, 'la nota legata dura quanto le due insieme');
   assert.notEqual(G.ti, C.ti, 'mano sinistra su traccia propria');
   assert.equal(Fs[0].alt, 1, 'alterazione esposta per lo spartito');
 });
@@ -66,4 +66,19 @@ test('.mxl compresso: container.xml → partitura identica al .musicxml', async 
   assert.equal(text, ref);
   assert.equal(parseMusicXml(text).notes.length, parseMusicXml(ref).notes.length);
   await assert.rejects(unzipMxl(new ArrayBuffer(64)), /not a ZIP/);
+});
+
+test('legatura su tre note: un solo attacco, durata intera; battute e movimenti', () => {
+  const nt = (tie) => `<note><pitch><step>C</step><octave>4</octave></pitch><duration>3</duration>${tie}</note>`;
+  const xml = `<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">
+  <measure number="0"><attributes><divisions>1</divisions><key><fifths>-3</fifths></key><time><beats>3</beats><beat-type>4</beat-type></time></attributes>
+  <direction><sound tempo="60"/></direction><note><rest/><duration>1</duration></note></measure>
+  <measure number="1">${nt('<tie type="start"/>')}</measure>
+  <measure number="2">${nt('<tie type="stop"/><tie type="start"/>')}</measure>
+  <measure number="3">${nt('<tie type="stop"/>')}</measure></part></score-partwise>`;
+  const s = parseMusicXml(xml);
+  assert.equal(s.notes.length, 1);
+  assert.ok(Math.abs(s.notes[0].start - 1) < 1e-6 && Math.abs(s.notes[0].end - 10) < 0.01, `${s.notes[0].start}–${s.notes[0].end}`);
+  assert.equal(s.keys[0].fifths, -3);
+  assert.deepEqual(s.grid.slice(0, 5).map(b => [b.t, b.bar, b.beat]), [[0, 0, 2], [1, 1, 0], [2, 1, 1], [3, 1, 2], [4, 2, 0]], 'levare contato dalla fine');
 });
