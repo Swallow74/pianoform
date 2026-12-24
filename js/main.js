@@ -44,10 +44,11 @@ const save = () => { try { localStorage.setItem(STORE, JSON.stringify(P)); } cat
 const UI_STORE = 'pianoform-ui-v1';
 const UI = {
   labels: matchMedia('(pointer: fine)').matches, remain: false, open: { Sound: true, Tracks: true },
-  view: 'piano', lat: 'low', wait: false, midiCh: 0, midiSel: null, kb: { size: 88, shift: 0 },
+  view: 'piano', finish: 'lacquer', lat: 'low', wait: false, midiCh: 0, midiSel: null, kb: { size: 88, shift: 0 },
 };
 try { Object.assign(UI, JSON.parse(localStorage.getItem(UI_STORE) || '{}')); } catch (e) { /* storage non disponibile */ }
 UI.view = UI.view === 'keys' ? 'keys' : 'piano';
+UI.finish = UI.finish === 'glass' ? 'glass' : 'lacquer';
 UI.lat = UI.lat === 'balanced' ? 'balanced' : 'low';
 UI.midiCh = Math.max(0, Math.min(16, UI.midiCh | 0));
 UI.kb = { size: 88, shift: 0, ...(UI.kb || {}) };
@@ -75,11 +76,12 @@ const viewMode = () => UI.view;
 async function makePianoView() {
   const v = await newPianoView();
   v.speed = +$('#speed').value; v.lookahead = +$('#look').value; v.camH = +$('#cam').value;
+  v.setLid?.($('#lid').value); v.setFinish?.(UI.finish);
   bindPointers(cvEl);          // una sola volta: la vista piano si crea una volta sola
   return v;
 }
 async function newPianoView() {
-  try { const { PianoView3D } = await import('./renderer3d.js?v=61'); return new PianoView3D($('#piano')); }
+  try { const { PianoView3D } = await import('./renderer3d.js?v=62'); return new PianoView3D($('#piano')); }
   catch (e) { console.warn('Vista 3D non disponibile, uso la 2D:', e); document.body.classList.add('flat');
     const c = $('#piano'), n = c.cloneNode(); c.replaceWith(n); // un canvas già WebGL non dà più il contesto 2D
     document.querySelectorAll('.pedlab').forEach(el => el.remove());
@@ -1324,8 +1326,10 @@ $('#rate').oninput = (e) => { setRate(+e.target.value / 100); $('#rateOut').text
 $('#speed').oninput = (e) => { view.speed = +e.target.value; if (keysView) keysView.speed = +e.target.value; };
 $('#cam').oninput = (e) => { view.camH = +e.target.value; view.layout(); };
 $('#look').oninput = (e) => { view.lookahead = +e.target.value; if (keysView) keysView.lookahead = +e.target.value; };
-$('#lid').onchange = (e) => view.setLid?.(e.target.value);
-$('#quality').onchange = (e) => view.setQuality?.(e.target.value);
+$('#lid').onchange = (e) => pianoView?.setLid?.(e.target.value);
+$('#finish').value = UI.finish;
+$('#finish').onchange = (e) => { UI.finish = e.target.value; saveUi(); pianoView?.setFinish?.(UI.finish); };
+$('#quality').onchange = (e) => pianoView?.setQuality?.(e.target.value);
 // vista: gran coda (3D/2D) o tastiera piatta (leggera sulla GPU); tastiera fisica corta 61/76
 $('#viewMode').value = UI.view;
 $('#viewMode').onchange = (e) => setViewMode(e.target.value);

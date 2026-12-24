@@ -155,7 +155,8 @@
         <div id="only-piano">
           <div class="ctl"><label><span>View height</span></label><input id="cam" aria-label="View height" type="range" min="0" max="1" step="0.01" value="0.4"></div>
           <div class="row2">
-            <label class="sel"><span>Lid</span><select id="lid"><option value="aperto">open</option><option value="mezzo">half-stick</option><option value="tolto">removed</option></select></label>
+            <label class="sel"><span>Lid</span><select id="lid"><option value="aperto">open</option><option value="mezzo">half-stick</option><option value="tolto" selected>removed</option></select></label>
+            <label class="sel"><span>Finish</span><select id="finish"><option value="lacquer">black lacquer</option><option value="glass">glass</option></select></label>
             <label class="sel"><span>Graphics quality</span><select id="quality"><option value="alta">high (bloom)</option><option value="media">medium</option><option value="bassa">low</option></select></label>
           </div>
           <p class="hint">Right-click + drag to rotate, wheel to zoom, double-click outside the keys to reset the view.</p>
@@ -242,6 +243,6 @@
   </div>
 
   <script type="importmap">{ "imports": { "three": "./js/vendor/three.module.min.js" } }</script>
-  <script type="module" src="js/main.js?v=75"></script>
+  <script type="module" src="js/main.js?v=76"></script>
 </body>
 </html>

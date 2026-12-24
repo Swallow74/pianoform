@@ -50,7 +50,7 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/midi.js` | parser MIDI (formato 0/1/2), normalizzazione delle velocità e scrittore SMF per l'export delle esecuzioni |
 | `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi e dinamiche |
 | `js/score.js` | spartito scorrevole sincronizzato: due righi, note attive in colore, clic = seek |
-| `js/renderer3d.js` | vista 3D three.js: cassa laccata, telaio dorato, corde vibranti, smorzatori, tasti e pedali 3D, ombre, riflessi, bloom; tasto destro ruota, rotella avvicina, doppio clic ripristina |
+| `js/renderer3d.js` | vista 3D three.js: cassa in lacca nera o vetro (Regolazioni → View → Finish), telaio in ghisa con fori e barre, caviglie, corde cilindriche deformate nel vertex shader (vibrazione e impulso che le percorre), onde sulla tavola, smorzatori, tasti e pedali 3D, ombre, riflessi da studio, bloom; tasto destro ruota, rotella avvicina, doppio clic ripristina |
 | `js/renderer.js` | vista 2D su canvas, usata solo se WebGL non è disponibile |
 | `js/keys.js` | vista "Tastiera" (Regolazioni → View): 88 tasti piatti a tutta larghezza su canvas 2D, niente WebGL — le note in arrivo scendono sui tasti (impara), quelle suonate salgono come un piano-roll colorato per velocity, pannello con l'ultima velocity e i pedali cliccabili |
 | `js/engine.js` | il motore come libreria: `Pianoform.create(ctx)` per usarlo in altri progetti |
