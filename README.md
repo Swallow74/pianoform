@@ -61,7 +61,7 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/main.js` | interfaccia, riproduzione, registrazione, metronomo, sezione A-B, export WAV/MIDI, collegamento condivisibile, pannello Regolazioni |
 | `sw.js` + `manifest.webmanifest` + `icons/` | PWA: installabile e utilizzabile offline. Due cache: codice (nuova a ogni versione) e `pianoform-media-1` (campioni, risposte, font, brani), che resta tra gli aggiornamenti |
 | `ir/` | risposte all'impulso della tavola armonica (misurate) + `CREDITS.txt` |
-| `samples/` | campioni del motore ibrido (Accurate-Salamander, 240 FLAC, 60 MB) + `CREDITS.txt` |
+| `samples/` | campioni del motore ibrido (Accurate-Salamander: 240 FLAC fino a 8 s, più 128 code `…t.flac` a un quarto della frequenza per le note fino a Fa♯4; 75 MB) + `CREDITS.txt` |
 | `test/` | test headless: `npm test` (parser MIDI/XML, battute, trasposizione, spartito, WAV, configurazioni, motore, sale, temperamenti) |
 
 ## Taratura
@@ -127,6 +127,8 @@ pedale non viene mai applicato.
 - **Rumore del pedale**: spento di default (`pedNoise` = 0); si riaccende dal
   cursore "Rumore del pedale". Il **rilascio dei tasti** (scatto della molla e
   stridio del feltro sulla corda viva) è attivo: cursore "Rumore di rilascio".
+- **Note lunghe**: fino a Fa♯4 ogni campione prosegue oltre gli 8 s con una coda a bassa risoluzione (~70 MB in memoria),
+  caricata dopo i campioni; con meno di 4 GB di memoria dichiarata non si carica e le note finiscono a 8 s.
 - **Export WAV**: usa lo stesso grafo della riproduzione, via `OfflineAudioContext`; 44,1 o 48 kHz, 24 bit
   oppure 16 bit con dither triangolare.
 - **Grafica automatica**: con "Graphics quality → automatic" la qualità scende se i fotogrammi sono lenti; a
@@ -186,7 +188,7 @@ Le risposte all'impulso della tavola armonica derivano dal dataset di Niko Plath
 (Universität Hamburg), licenza CC BY 4.0 — vedi `ir/CREDITS.txt` per i dettagli
 di stima, trattamento e correzioni.
 
-I campioni del motore ibrido sono dell'Accurate-Salamander Grand Piano V6.2e di Chisato
+I campioni del motore ibrido sono dell'Accurate-Salamander Grand Piano V6.3a di Chisato
 Yamauchi (CC BY 4.0), rimasterizzazione del Salamander Grand Piano V3 di Alexander Holm
 (Yamaha C5, CC BY 3.0) — vedi `samples/CREDITS.txt`.
 

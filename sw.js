@@ -1,13 +1,13 @@
 // Service worker Pianoform: l'app è statica senza CDN, si può installare e usare offline.
-// Due cache: CACHE con il codice, nuova a ogni versione; MEDIA con campioni, risposte, font e brani (~60 MB),
+// Due cache: CACHE con il codice, nuova a ogni versione; MEDIA con campioni, risposte, font e brani (~75 MB),
 // che sopravvive agli aggiornamenti. I file con ?v= e quelli di MEDIA non cambiano mai: niente richieste di
 // controllo a ogni visita. Navigazione: rete quando c'è, cache se offline.
 const MEDIA = 'pianoform-media-1';      // cambiare solo se cambia il contenuto di un file già pubblicato
-const CACHE = 'pianoform-v83';
+const CACHE = 'pianoform-v84';
 
 const CORE = [
   './', './index.html', './css/style.css?v=69', './css/fonts.css', './manifest.webmanifest',
-  './js/main.js?v=78', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=61', './js/audio.js?v=66',
+  './js/main.js?v=79', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=62', './js/audio.js?v=67',
   './js/setup.js?v=1', './js/beats.js?v=1', './js/midi.js?v=64', './js/xml.js?v=65', './js/demo.js?v=60', './js/renderer.js?v=61',
   './js/renderer3d.js?v=63', './js/keys.js?v=3', './js/score.js?v=62',
   './js/vendor/three.module.min.js', './js/vendor/midi-file.js',
@@ -33,6 +33,8 @@ const CORE_MEDIA = [
 ];
 // il catalogo della libreria e le licenze non sono qui: possono cambiare
 const isMedia = (url) => url.href.startsWith(self.registration.scope) && /\/(samples|ir|fonts|lib)\/[^/]+\.(flac|wav|woff2|midi?|mxl|musicxml)$/i.test(url.pathname);
+// campioni di una versione precedente: non servono più a nessuno e occuperebbero 60 MB
+const isStale = (url) => /\/samples\/[^/]+\.flac$/.test(url.pathname) && url.search !== '?v=4';
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -50,9 +52,10 @@ self.addEventListener('activate', (e) => {
     const m = await caches.open(MEDIA);
     for (const k of keys) {                                // dalle versioni precedenti si recuperano i campioni già scaricati
       const old = await caches.open(k);
-      for (const r of await old.keys()) if (isMedia(new URL(r.url)) && !await m.match(r)) await m.put(r, await old.match(r)).catch(() => {});
+      for (const r of await old.keys()) if (isMedia(new URL(r.url)) && !isStale(new URL(r.url)) && !await m.match(r)) await m.put(r, await old.match(r)).catch(() => {});
       await caches.delete(k);
     }
+    for (const r of await m.keys()) if (isStale(new URL(r.url))) await m.delete(r);
     await self.clients.claim();
   })());
 });

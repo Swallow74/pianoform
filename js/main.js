@@ -2,7 +2,7 @@ import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } 
 import { SLIDERS, PERSONAL, cleanSetup, presetOf, packLink, unpackLink } from './setup.js?v=1';
 import { beatAt, beatLen } from './beats.js?v=1';
 import { HALLS, hallInfo } from './halls.js?v=1';
-import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=66';
+import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=67';
 import { parseMidi, autoPedal, writeMidi, transposeSong } from './midi.js?v=64';
 import { parseMusicXml, unzipMxl } from './xml.js?v=65';
 import { bachPrelude } from './demo.js?v=60';

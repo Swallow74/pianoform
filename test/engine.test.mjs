@@ -61,3 +61,28 @@ test('progettazione completa a 44.1 e 48 kHz senza note non sintonizzabili', () 
     }
   }
 });
+
+test('coda dei campioni: si unisce alla fine del campione senza salti e poi si spegne', () => {
+  const real = Math.random, sr = 48000, f0 = 220, end = 9.6;
+  const x = (t) => 12000 * Math.sin(2 * Math.PI * f0 * t);
+  const pcm = (t0, t1, r, g) => { const n = Math.round((t1 - t0) * r), o = new Int16Array(2 * n); for (let i = 0; i < n; i++) o[2 * i] = o[2 * i + 1] = Math.round(x(t0 + i / r) * g(t0 + i / r)); return o; };
+  const w = (t) => Math.min(1, Math.max(0, (t - 7.2) / 0.8)) * Math.PI / 2;
+  const whole = pcm(0, end, sr, () => 1), head = pcm(0, 8, sr, t => Math.cos(w(t)) ** 2), tail = { d: pcm(7.2, end, sr / 4, t => Math.sin(w(t)) ** 2), r: sr / 4 };
+  const play = (data, tails) => {
+    let s = 7; Math.random = () => (s = (s * 1664525 + 1013904223) >>> 0) / 4294967296;
+    const P = { ...DEFAULTS }, zero = Array.from({ length: 30 }, () => [0, 0]), k88 = new Array(88).fill(0);
+    const eng = new PianoEngine(sr, { design: designAll(P, sr), params: { hardness: 1, knock: 0, pedNoise: 0, relNoise: 0, symp: 0, velCurve: 1, maxVoices: 8, engine: 'hybrid', body: 0 },
+      samples: { noms: [30, 100], lv: zero, br: zero, fc: new Array(30).fill(1500), tune: k88, kdb: k88, data: Array.from({ length: 30 }, () => [data, data]), tails: tails && [[tails, tails]] } });
+    eng.push([{ t: 0, type: 'on', k: 21, v: 90 }]);
+    const n = Math.ceil(10 * sr / B), out = new Float32Array(n * B);
+    for (let b = 0; b < n; b++) { const S = out.subarray(b * B, (b + 1) * B); eng.render(new Float32Array(B), new Float32Array(B), b * B, null, [S, new Float32Array(B)]); }
+    return { out, alive: eng.ks[0].inst.length };
+  };
+  try {
+    const ref = play(whole), got = play(head, tail), cut = play(head);
+    let e = 0, r = 0; for (let i = 7 * sr; i < 9.4 * sr; i++) { e += (got.out[i] - ref.out[i]) ** 2; r += ref.out[i] ** 2; }
+    assert.ok(r > 0 && 10 * Math.log10(e / r) < -45, `giunzione imprecisa: ${(10 * Math.log10(e / r)).toFixed(1)} dB`);
+    assert.equal(energy(cut.out, Math.round(8.2 * sr), 9 * sr), 0, 'senza coda la nota finisce a 8 s');
+    assert.equal(got.alive, 0, 'a coda finita la nota si libera');
+  } finally { Math.random = real; }
+});

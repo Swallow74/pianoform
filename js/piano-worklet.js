@@ -10,6 +10,9 @@ const POLW = 0.8; // polarizzazione orizzontale: peso in uscita
 // motore ibrido: campioni Accurate-Salamander a livello uniforme, dinamica da amp_veltrack (sfz: 98,5%);
 // guadagno scelto per lasciare il mezzoforte al livello della catena fisica
 const SMP_G = 1.2, SMP_VT = 0.985;
+// secondo da cui parte la coda a bassa risoluzione, che si incrocia con la fine del campione (vedi audio.js)
+const SMP_TAIL = 7.2;
+const cubic = (a, b, c, d, f) => b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
 // motore ibrido, corpo dei bassi: i campioni gravi hanno fondamentali deboli (Do1: −46 dB sotto il picco, che cade
 // sulla 4ª armonica) e suonano come note medie. Sotto il campione suona anche la corda fisica, filtrata a
 // BODY_FC: dà fondamentale e prime armoniche, il campione resta attacco e timbro. Peso pieno fino a Mi2, nullo da Sol3.
@@ -387,13 +390,14 @@ export class PianoEngine {
     const cents = this.design[k].smpCents + (S.tune ? S.tune[k] : 0) + (Math.random() * 2 - 1);
     const rate = 2 ** ((m - c) / 12 + cents / 1200);
     const tw = Math.tan(Math.PI * Math.min(S.fc[ci], 0.45 * this.fs) / this.fs);
+    const tl = S.tails?.[ci]?.[li];
     for (const o of s.inst) o.kill = true;   // ribattuta: il suono precedente si spegne in fretta
-    s.inst.push({ buf: S.data[ci][li], pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, kill: false,
+    s.inst.push({ buf: S.data[ci][li], tl: tl ? tl.d : null, tr: tl ? tl.r / this.fs : 0, pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, kill: false,
       // mensola di 1° ordine a fc: brillantezza dello strato riportata a quella della velocità suonata
       sh: Math.abs(shelf) > 0.05 ? 10 ** (shelf / 20) - 1 : 0, sa: (1 - tw) / (1 + tw), hl: 0, hr: 0, xl: 0, xr: 0 });
-    // polifonia: oltre il limite si spegne l'istanza più debole
+    // polifonia: oltre il limite si spegne l'istanza più debole (chi è già in coda vale ~30 dB meno)
     let cnt = 0, q = null, qe = Infinity;
-    for (const t of this.ks) for (const o of t.inst) { if (o.kill) continue; cnt++; const e = o.g * o.env; if (e < qe) { qe = e; q = o; } }
+    for (const t of this.ks) for (const o of t.inst) { if (o.kill) continue; cnt++; const e = o.g * o.env * (o.pos > SMP_TAIL * this.fs ? 0.03 : 1); if (e < qe) { qe = e; q = o; } }
     if (cnt > this.P.maxVoices && q) q.kill = true;
   }
 
@@ -408,11 +412,20 @@ export class PianoEngine {
       for (const o of s.inst) {
         const buf = o.buf, end = (buf.length >> 1) - 2, mul = o.kill ? this.skill : dk, rate = o.rate, g = o.g;
         const sh = o.sh, sa = o.sa, h0 = (1 + sa) / 2;
+        const tl = o.tl, tr = o.tr, t0 = SMP_TAIL * fs, tend = tl ? (tl.length >> 1) - 3 : 0;
         let pos = o.pos, env = o.env;
         for (let i = i0; i < i1; i++) {
-          if (pos >= end) { env = 0; break; }
-          const p = pos | 0, f = pos - p, j = p << 1;
-          let a = (buf[j] + (buf[j + 2] - buf[j]) * f) * g * env, b = (buf[j + 1] + (buf[j + 3] - buf[j + 1]) * f) * g * env;
+          let a = 0, b = 0;
+          if (pos < end) {
+            const p = pos | 0, f = pos - p, j = p << 1;
+            a = buf[j] + (buf[j + 2] - buf[j]) * f; b = buf[j + 1] + (buf[j + 3] - buf[j + 1]) * f;
+          }
+          const q = tl ? (pos - t0) * tr : 0;
+          if (q >= 1 && q < tend) {   // interpolazione cubica: a 12 kHz quella lineare lascerebbe immagini udibili
+            const p = q | 0, f = q - p, j = p << 1;
+            a += cubic(tl[j - 2], tl[j], tl[j + 2], tl[j + 4], f); b += cubic(tl[j - 1], tl[j + 1], tl[j + 3], tl[j + 5], f);
+          } else if (pos >= end) { env = 0; break; }
+          a *= g * env; b *= g * env;
           if (sh) {
             o.hl = h0 * (a - o.xl) + sa * o.hl; o.xl = a; a += sh * o.hl;
             o.hr = h0 * (b - o.xr) + sa * o.hr; o.xr = b; b += sh * o.hr;
@@ -674,6 +687,7 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
         else if (m.type === 'clear') e.clear();
         else if (m.type === 'silence') e.silence();
         else if (m.type === 'samples') e.smp = { noms: m.noms, lv: m.lv, br: m.br, fc: m.fc, tune: m.tune, kdb: m.kdb, data: m.data };
+        else if (m.type === 'tails') { if (e.smp) e.smp.tails = m.tails; }
       };
     }
     process(_in, outs) {

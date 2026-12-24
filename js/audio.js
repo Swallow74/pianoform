@@ -2,7 +2,7 @@
 import { designAll } from './model.js?v=62';
 import { hallIR, hallInfo } from './halls.js?v=1';
 
-const WORKLET = new URL('./piano-worklet.js?v=61', import.meta.url);
+const WORKLET = new URL('./piano-worklet.js?v=62', import.meta.url);
 
 // Risposta all'impulso della tavola armonica: somma di modi smorzati con densità
 // crescente in frequenza (Suzuki 1986; Conklin), irradiazione debole sotto 80 Hz.
@@ -108,6 +108,7 @@ export async function buildGraph(ctx, P, extra = {}) {
   const boards = await loadBoards(ctx);
   // export offline: i campioni entrano nel costruttore, così le prime note non partono senza
   const samples = extra.events && P.engine === 'hybrid' ? await sampleData(ctx).catch(() => null) : null;
+  if (samples) samples.tails = await tailsOrNull();
   const node = new AudioWorkletNode(ctx, 'pianoform-piano', {
     numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [2, 3, 2],
     processorOptions: { design, params: workletParams(P), events: extra.events || [], samples },
@@ -186,7 +187,7 @@ export function workletParams(P) {
   return { hardness: 1, knock: P.knock, pedNoise: P.pedNoise ?? 0, relNoise: P.relNoise ?? 0, symp: P.symp, velCurve: P.velCurve, maxVoices: P.maxVoices, engine: P.engine, damper: P.damper, body: P.body ?? 3 };
 }
 
-// Campioni del motore ibrido: Accurate-Salamander Grand Piano V6.2e (Chisato Yamauchi, CC BY 4.0),
+// Campioni del motore ibrido: Accurate-Salamander Grand Piano V6.3a (Chisato Yamauchi, CC BY 4.0),
 // rimasterizzazione del Salamander Grand Piano V3 (Alexander Holm, CC BY 3.0): campioni riaccordati
 // (frequenza di campionamento del file) e a livello uniforme tra gli strati; la dinamica la dà la velocità
 // (amp_veltrack 98,5% come nell'sfz). Una nota ogni terza minore da La0 a Do8, 8 strati (v2…v16).
@@ -195,70 +196,70 @@ const SMP_NOMS = [30, 40, 50, 62, 76, 92, 108, 124];
 // misurati sui campioni (primi 0,5 s / 0,3 s), resi monotòni: livello RMS (dB) e brillantezza (dB sopra fc
 // rispetto a sotto) per nota e strato. Servono a sfumare livello e timbro tra uno strato e il successivo.
 const SMP_LV = [
-  [-15.8, -15.9, -16, -16, -16, -16, -16.1, -16.1],
-  [-16, -16.2, -16.3, -16.3, -16.3, -16.5, -16.6, -16.6],
-  [-16.7, -16.8, -16.9, -17, -16.9, -17, -16.9, -16.9],
-  [-17.7, -17.9, -17.8, -17.9, -17.9, -17.8, -17.8, -17.7],
-  [-17.5, -17.6, -17.5, -17.5, -17.6, -17.4, -17.4, -17.3],
-  [-17.8, -17.7, -17.7, -17.8, -17.7, -17.8, -17.7, -17.6],
-  [-16.8, -16.8, -16.9, -17.1, -17.2, -17.3, -17.4, -17.7],
-  [-17.4, -17.7, -17.8, -17.8, -17.9, -17.8, -17.9, -17.8],
-  [-15.9, -16, -16.1, -16.2, -16.3, -16.3, -16.4, -16.5],
-  [-15.8, -15.8, -15.8, -15.9, -15.9, -16, -16, -16],
+  [-15.8, -15.9, -16, -16, -16, -16, -16, -16.1],
+  [-16, -16.2, -16.3, -16.3, -16.4, -16.5, -16.6, -16.6],
+  [-16.7, -16.9, -16.9, -16.9, -16.9, -17, -16.9, -16.9],
+  [-17.7, -17.9, -17.9, -17.8, -17.9, -17.9, -17.8, -17.7],
+  [-17.5, -17.6, -17.5, -17.5, -17.6, -17.5, -17.4, -17.3],
+  [-17.8, -17.7, -17.7, -17.7, -17.7, -17.7, -17.7, -17.6],
+  [-16.8, -16.8, -17, -17, -17.2, -17.3, -17.4, -17.7],
+  [-17.3, -17.7, -17.8, -17.7, -17.9, -17.8, -17.8, -17.8],
+  [-15.9, -16, -16.2, -16.3, -16.3, -16.4, -16.5, -16.6],
+  [-15.8, -15.9, -15.9, -15.9, -16, -16.1, -16.2, -16.2],
   [-15.7, -15.9, -15.9, -15.9, -16, -16, -16, -16],
   [-20, -19.7, -19.6, -19.5, -19.5, -19.5, -19.5, -19.5],
-  [-20.4, -20.3, -20.4, -20.3, -20.3, -20.2, -20.1, -19.9],
-  [-16.8, -16.7, -16.7, -16.6, -16.5, -16.5, -16.6, -16.5],
-  [-16, -16.2, -16.3, -16.3, -16.3, -16.4, -16.4, -16.4],
-  [-16, -16, -16.1, -16, -16, -16.1, -16, -16],
-  [-19.1, -19.1, -19.1, -19.1, -19, -19.2, -19.3, -19.4],
-  [-24, -23.9, -23.9, -23.6, -23.6, -23.5, -23.5, -23.4],
+  [-20.4, -20.3, -20.4, -20.3, -20.2, -20.2, -20, -19.9],
+  [-17.8, -17.8, -17.8, -17.8, -17.7, -17.8, -17.8, -17.7],
+  [-16, -16.3, -16.3, -16.3, -16.4, -16.4, -16.4, -16.4],
+  [-16, -16, -16.1, -16.1, -16.1, -16, -16, -16],
+  [-19.2, -19.1, -19.2, -19.2, -19.1, -19.2, -19.3, -19.4],
+  [-24, -23.8, -23.9, -23.6, -23.5, -23.5, -23.5, -23.4],
   [-19.3, -19.5, -19.5, -19.5, -19.4, -19.4, -19.3, -19.3],
-  [-18.8, -18.8, -18.9, -18.9, -18.9, -18.9, -19, -19],
-  [-17.8, -17.9, -17.9, -17.9, -17.9, -17.9, -18, -18],
-  [-19.7, -19.8, -20, -20, -20.3, -20.3, -20.3, -20.2],
-  [-22.8, -22.7, -22.6, -22.5, -22.5, -22.7, -22.7, -22.8],
-  [-21.9, -22, -22.1, -22.1, -22.2, -22.3, -22.2, -22.1],
+  [-18.9, -18.8, -18.9, -18.9, -18.9, -18.9, -18.9, -18.9],
+  [-18, -18, -18.1, -18, -18.1, -18, -18.1, -18.1],
+  [-19.8, -19.9, -20, -20, -20.4, -20.4, -20.5, -20.3],
+  [-22.8, -22.7, -22.7, -22.5, -22.5, -22.6, -22.6, -22.6],
+  [-21.8, -21.9, -22, -22, -22.1, -22.3, -22.2, -22.1],
   [-27, -27.1, -27.1, -27, -26.8, -27, -26.9, -26.9],
-  [-26.1, -26.1, -26, -26, -26.1, -26, -26, -26.1],
-  [-30.8, -30.8, -31, -31.3, -31.4, -31.6, -31.6, -31.6],
-  [-32.2, -32.3, -32.3, -32.4, -32.4, -32.3, -32.4, -32.5],
-  [-32.5, -31.9, -31.9, -31.8, -31.6, -31.5, -31.5, -31.4],
-  [-36.3, -36.3, -36.3, -36.5, -37.1, -37.2, -37.4, -37.5]];
+  [-26.1, -26.2, -26, -26, -26.1, -26.1, -26.3, -26.5],
+  [-30.6, -30.7, -30.9, -31.2, -31.3, -31.4, -31.4, -31.5],
+  [-32.2, -32.3, -32.2, -32.3, -32.3, -32.2, -32.3, -32.3],
+  [-32.1, -31.5, -31.4, -31.4, -31.2, -31.1, -31, -31],
+  [-35.8, -35.8, -35.8, -36, -36.5, -36.6, -36.9, -36.9]];
 const SMP_BR = [
-  [-54, -42.3, -33.3, -28.4, -26.1, -23, -20.8, -17],
-  [-54.2, -39.4, -36.7, -33.4, -30.8, -27.3, -23.7, -21.3],
-  [-48.3, -37.1, -32.4, -26.3, -23.6, -21.9, -19.6, -16.9],
-  [-54.8, -36.2, -33.5, -27, -25.5, -23.8, -20, -17.3],
-  [-49.7, -33, -31.1, -25.9, -24.5, -23.1, -19.6, -16.9],
-  [-48.3, -33.9, -29.9, -26.4, -24.1, -21.7, -19.3, -17.1],
-  [-41, -30.3, -25.5, -24, -22.3, -20.4, -18.3, -16.4],
-  [-41.1, -31.4, -28.3, -26.6, -24, -21.8, -18.8, -17.8],
-  [-40, -28.8, -24.9, -22.3, -19, -17.7, -15.8, -14.6],
-  [-40.9, -32, -28.1, -25.1, -22.1, -20.8, -19, -17.8],
+  [-54, -42.3, -33.3, -28.4, -26.1, -23, -19.9, -17],
+  [-54.2, -41.3, -37.3, -34, -30.6, -27.3, -23.7, -21.3],
+  [-48.3, -33, -29.3, -26.4, -24.2, -22.1, -19.6, -16.9],
+  [-54.8, -36.2, -31.4, -27.4, -25.5, -22.7, -20, -17.3],
+  [-49.7, -33, -28.9, -26.4, -24.5, -22, -19.6, -16.9],
+  [-48.2, -33.8, -29.7, -26.2, -24, -21.1, -19.1, -16.2],
+  [-45.2, -30.3, -26.2, -23.6, -22.3, -20.4, -18.5, -16.2],
+  [-44.7, -31.8, -28.5, -26.3, -24, -21.8, -19.3, -17.5],
+  [-41.3, -28, -24, -21.1, -18.6, -16.9, -15, -13.6],
+  [-43.5, -31.1, -27.2, -24.2, -21.6, -19.8, -17.9, -16.7],
   [-39.6, -30.5, -26.2, -24.3, -22.7, -21.9, -19.7, -18.1],
   [-36.1, -25.7, -22.6, -19.1, -17.5, -16.2, -14.9, -13.9],
-  [-33.3, -21.5, -18.6, -15.8, -13.9, -12.1, -12, -9.9],
-  [-32.7, -24.9, -22.9, -21.4, -20.4, -19.4, -18.6, -17.2],
-  [-34.3, -18.8, -17.2, -15.8, -15.3, -14.8, -14.3, -14.2],
-  [-44.6, -28.4, -22.3, -20.3, -19.2, -18.2, -18.1, -17.6],
-  [-33.9, -28.5, -24.1, -22.6, -21.2, -20.1, -19.8, -18.6],
-  [-39.5, -29.7, -24.4, -21.5, -20.4, -19.1, -15.9, -14.8],
-  [-44.4, -32.2, -27.6, -25.2, -22.8, -21, -20.9, -18.4],
-  [-45.6, -33.8, -31.2, -29.3, -26.3, -24.1, -22.8, -20.3],
-  [-54.6, -52.1, -47.6, -43.5, -41.8, -39.6, -36.2, -33.1],
-  [-60.6, -49.1, -49.1, -45.3, -39, -35.2, -31, -26.3],
-  [-58.3, -54.2, -46.2, -42, -40.2, -37.6, -34.7, -32.8],
-  [-59.6, -59.6, -56.1, -52.8, -49.5, -43.9, -41.1, -39],
+  [-33.4, -21.6, -18.7, -15.9, -13.9, -12.3, -12.1, -10.1],
+  [-30.1, -22, -19.9, -18.4, -17.4, -16.3, -15.5, -14],
+  [-34.8, -19.5, -17.8, -16.4, -15.9, -15.3, -14.8, -14.8],
+  [-44.6, -29.4, -23.4, -21.5, -20.4, -19.4, -19.1, -18.7],
+  [-34, -28, -23.8, -22.3, -20.8, -19.6, -18.9, -18],
+  [-39.5, -29.1, -24.4, -21.5, -19.8, -18.1, -15.9, -14.8],
+  [-44.4, -32.2, -27.6, -25.2, -22.8, -21, -21, -18.4],
+  [-47, -35.4, -32.8, -30.8, -27.9, -25.5, -24, -21.7],
+  [-56.1, -54.3, -48.4, -44.3, -42, -40.2, -37.5, -34.1],
+  [-55.4, -48.5, -46.1, -41.3, -39.3, -36.6, -32.8, -28.8],
+  [-52.5, -49.5, -45.3, -42.1, -39.3, -38.9, -36.1, -34.9],
+  [-59.6, -59.6, -56.1, -52.9, -49.5, -43.9, -41.2, -39.1],
   [-55.6, -55.6, -55.6, -52.5, -47.2, -42.1, -39, -37.7],
-  [-58.6, -58.6, -58.6, -58.6, -58.6, -58.6, -57.7, -53.5],
-  [-58.1, -58.1, -58.1, -58.1, -58.1, -58.1, -54.8, -54.3],
-  [-50.6, -50.6, -50.6, -50.6, -50.6, -50.5, -50.5, -47.3],
+  [-59, -59, -59, -59, -59, -59, -57.7, -53.5],
+  [-58.2, -58.2, -58.2, -58.2, -58.2, -58.2, -54.9, -54.4],
+  [-51.3, -51.3, -51.3, -51.3, -51.3, -51.3, -51.3, -48.1],
   [-57.3, -57.3, -57.3, -57.3, -57.3, -57.3, -54.7, -51.4],
-  [-55.2, -55.2, -55.2, -55.2, -55.2, -54.4, -50.3, -46.3]];
+  [-55.5, -55.5, -55.5, -55.5, -55.5, -55.2, -51.4, -47.5]];
 // correzioni per tasto dall'sfz Accurate-Salamander: accordatura (cent) e volume medio (dB)
 const SMP_TUNE = [0, 2, 0, 0, 0, -2, 0, -2, 0, 0, -2, -1, 0, -1, -1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -1, 0, 1, 1, 0, 1, 1, 0, 1, -2, 0, -1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0, 1, -1, 0, 2, 0, 0, 2, 0, 0, 2, -1, 0, 1, 0, 0, 2, -2, 0, 4, -2, 0, 1, -4, 0, 1, -4, 0];
-const SMP_KDB = [0, 0.07, -0.1, 0, 0.1, -0.09, 0, 0.08, -0.02, 0, 0.08, -0.08, 0, 0.05, -0.17, 0, 0.21, -0.16, 0, 0.13, -0.14, 0, 0.12, -0.11, 0, 0.13, -0.13, 0, 0.12, -0.13, 0, 0.16, -0.13, 0, 0.16, -0.11, 0, 0.14, -0.18, 0, 0.2, -0.23, 0, 0.23, -0.15, 0, 0.19, -0.24, 0, 0.18, -0.18, 0, 0.15, -0.13, 0, 0.07, -0.07, 0, 0.05, 0.03, 0, -0.11, 0.07, 0, -0.27, 0.22, 0, -0.33, 0.3, 0, -0.38, 0.35, 0, -0.42, 0.43, 0, -0.44, 0.46, 0, -0.45, 0.45, 0, -0.59, 0.53, 0, -0.65, 0.63, 0];
+const SMP_KDB = [0, 0.07, -0.09, 0, 0.11, -0.06, 0, 0.1, -0.04, 0, 0.03, -0.04, 0, 0.1, -0.19, 0, 0.2, -0.14, 0, 0.17, -0.13, 0, 0.14, -0.12, 0, 0.11, -0.12, 0, 0.12, -0.15, 0, 0.14, -0.14, 0, 0.14, -0.14, 0, 0.1, -0.19, 0, 0.2, -0.2, 0, 0.21, -0.18, 0, 0.14, -0.21, 0, 0.21, -0.18, 0, 0.15, -0.13, 0, 0.06, -0.09, 0, 0.01, 0.04, 0, -0.11, 0.09, 0, -0.23, 0.17, 0, -0.29, 0.28, 0, -0.4, 0.39, 0, -0.42, 0.42, 0, -0.43, 0.41, 0, -0.46, 0.46, 0, -0.47, 0.43, 0, -0.54, 0.51, 0];
 const SMP_FC = [1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1760, 2093, 2489, 2960, 3520, 4186, 4978, 5920, 7040, 8000, 8000, 8000, 8000, 8000];
 // in memoria restano solo i FLAC compressi (~60 MB): il PCM Int16 (~310 MB) viene trasferito al worklet
 // senza copie sul thread principale. Cambio di latenza e WAV lo ridecodificano
@@ -270,25 +271,46 @@ const smpBundle = (flat) => ({
   noms: SMP_NOMS, lv: SMP_LV, br: SMP_BR, fc: SMP_FC, tune: SMP_TUNE, kdb: SMP_KDB,
   data: SMP_KEYS.map((_, i) => flat.slice(i * SMP_NL, i * SMP_NL + SMP_NL)),
 });
+const smpFetch = (n) => fetch(new URL(`../samples/${n}.flac?v=4`, import.meta.url)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
 async function sampleData(ctx) {
   const nf = SMP_KEYS.length * SMP_LAYERS.length;
   Object.assign(smpProgress, { done: smpRaw ? nf : 0, total: 2 * nf });
   smpRaw = smpRaw || await Promise.all(SMP_KEYS.flatMap(c => SMP_LAYERS.map(l =>
-    fetch(new URL(`../samples/${c}v${l}.flac?v=3`, import.meta.url)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); })
-      .then(b => { smpProgress.done++; return b; }))));
+    smpFetch(`${c}v${l}`).then(b => { smpProgress.done++; return b; }))));
   const out = [];
   for (const raw of smpRaw) {   // uno alla volta: la decodifica in float32 è pesante, si tiene solo l'int16
-    const b = await ctx.decodeAudioData(raw.slice(0));
-    const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L, o = new Int16Array(L.length * 2);
-    for (let i = 0; i < L.length; i++) { o[2 * i] = Math.max(-32767, Math.min(32767, L[i] * 32767)); o[2 * i + 1] = Math.max(-32767, Math.min(32767, R[i] * 32767)); }
-    out.push(o);
+    out.push(toInt16(await ctx.decodeAudioData(raw.slice(0))));
     smpProgress.done++;
   }
   return smpBundle(out);
 }
+function toInt16(b) {
+  const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L, o = new Int16Array(L.length * 2);
+  for (let i = 0; i < L.length; i++) { o[2 * i] = Math.max(-32767, Math.min(32767, L[i] * 32767)); o[2 * i + 1] = Math.max(-32767, Math.min(32767, R[i] * 32767)); }
+  return o;
+}
+// Code delle note fino a Fa#4 (<nota>v<strato>t.flac): da 7,2 s allo spegnimento, a un quarto della frequenza perché
+// lì sopra i 5 kHz non resta nulla (~70 MB in memoria invece di 260). La dissolvenza d'ingresso è complementare a quella
+// con cui finisce il campione. Ogni file si decodifica alla sua frequenza, letta dall'intestazione FLAC: nessun ricampionamento.
+const TAIL_NOTES = 16;
+let tailRaw = null;
+async function tailData() {
+  if ((navigator.deviceMemory ?? 8) < 4) return null;   // telefoni con poca memoria: le note finiscono a 8 s
+  tailRaw = tailRaw || await Promise.all(SMP_KEYS.slice(0, TAIL_NOTES).flatMap(c => SMP_LAYERS.map(l => smpFetch(`${c}v${l}t`))));
+  const ctxs = {}, out = [];
+  for (const raw of tailRaw) {
+    const h = new Uint8Array(raw, 18, 3), r = h[0] << 12 | h[1] << 4 | h[2] >> 4;
+    ctxs[r] = ctxs[r] || new OfflineAudioContext(2, 1, r);
+    out.push({ d: toInt16(await ctxs[r].decodeAudioData(raw.slice(0))), r });
+  }
+  return SMP_KEYS.slice(0, TAIL_NOTES).map((_, i) => out.slice(i * SMP_NL, i * SMP_NL + SMP_NL));
+}
+const tailsOrNull = () => tailData().catch(e => { console.warn('Code dei campioni non disponibili: le note gravi finiscono a 8 s', e); return null; });
 export function ensureSamples(g) {
   if (!g.smpReady) g.smpReady = sampleData(g.ctx).then(d => {
     g.node.port.postMessage({ type: 'samples', ...d }, d.data.flat().map(a => a.buffer));
+    // le code arrivano dopo, senza far aspettare: si suona già
+    tailsOrNull().then(t => t && g.node.port.postMessage({ type: 'tails', tails: t }, t.flat().map(q => q.d.buffer)));
   }).catch(e => { console.warn('Campioni non disponibili: resta il modello fisico', e); g.smpReady = null; smpProgress.total = 0; smpProgress.failed = true; });
   return g.smpReady;
 }
