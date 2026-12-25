@@ -806,7 +806,7 @@ async function loadFile(file, opts = {}) {
 
 // ---------- libreria del pubblico dominio ----------
 // Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte]
-const LIB_DIR = './lib/', LIB_V = 3;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
+const LIB_DIR = './lib/', LIB_V = 4;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
 const lib = { cat: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
 const libEl = $('#library'), libList = $('#libList');
 const LIB_ROW_H = 46;
