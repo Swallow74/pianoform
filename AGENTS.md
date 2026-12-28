@@ -25,7 +25,7 @@ Sessioni di sola lettura/analisi: niente commit né deploy.
 - **Nuovo file o cartella che serve all'app nel browser** → aggiungerlo a `ITEMS` nello script, altrimenti non arriva sul server. Test, script, README e `.opencode/` restano locali di proposito.
 - Il primo caricamento porta ~75 MB di campioni; i successivi solo i file cambiati.
 - Se lo script dice che SSH non risponde (uscita muta, nessun errore): socket ControlMaster rimasto indietro, `rm -f /tmp/ssh-cm-*` e riprova. Su macOS `timeout` non esiste.
-- La scheda nella pagina Strumenti e la voce in sitemap stanno nel repo alextech (`/Volumes/Kingstone/Progetti/alextech`, `strumenti.php`, `sitemap-0.php`): toccarle solo se cambiano nome, descrizione o URL dell'app. Il codice dell'app non va mai copiato in alextech.
+- La scheda nella pagina Strumenti e la voce in sitemap stanno nel repo alextech (`/Volumes/Kingstone/Progetti/siti-web/alextech`, `strumenti.php`, `sitemap-0.php`): toccarle solo se cambiano nome, descrizione o URL dell'app. Il codice dell'app non va mai copiato in alextech.
 
 ## Vincoli dal sito ospite
 
@@ -45,4 +45,4 @@ Locale: `./serve.sh` (http://127.0.0.1:8765/). L'audio parte solo dopo il clic s
 
 ## Audio → MIDI
 
-Quando serve convertire audio in MIDI usa **dettato**: https://github.com/kobimusic/dettato (già installato in `/Volumes/Kingstone/Programmi/dettato`, fuori dal progetto: venv uv con `.venv/bin/dettato in.mp3 -o out --device cpu`; non va in `ITEMS` né nel deploy). Audio da YouTube: `uvx "yt-dlp[default]" --js-runtimes node --remote-components ejs:github -x --audio-format mp3` (lo yt-dlp di sistema può fallire). MIDI → WAV: `fluidsynth -ni -F out.wav -r 44100 MuseScore_General.sf2 in.mid` (soundfont nella stessa cartella).
+Quando serve convertire audio in MIDI usa **dettato**: https://github.com/kobimusic/dettato (già installato in `/Volumes/Kingstone/Programmi/ai-audio/dettato`, fuori dal progetto: venv uv con `.venv/bin/dettato in.mp3 -o out --device cpu`; non va in `ITEMS` né nel deploy). Audio da YouTube: `uvx "yt-dlp[default]" --js-runtimes node --remote-components ejs:github -x --audio-format mp3` (lo yt-dlp di sistema può fallire). MIDI → WAV: `fluidsynth -ni -F out.wav -r 44100 MuseScore_General.sf2 in.mid` (soundfont nella stessa cartella).
