@@ -805,8 +805,10 @@ async function loadFile(file, opts = {}) {
 }
 
 // ---------- libreria del pubblico dominio ----------
-// Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte]
-const LIB_DIR = './lib/', LIB_V = 5;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
+// Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte],
+// r=file sostituiti {vecchio: nuovo}, per i collegamenti già condivisi
+const LIB_SRC = ['PDMX', 'Mutopia', 'AlexTech'];
+const LIB_DIR = './lib/', LIB_V = 6;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
 const lib = { cat: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
 const libEl = $('#library'), libList = $('#libList');
 const LIB_ROW_H = 46;
@@ -869,7 +871,7 @@ function libRender() {
     const meta = [];
     if (libDur(p[4])) meta.push(libDur(p[4]));
     if (p[5] >= 25) meta.push('★ ' + (p[5] / 10).toFixed(1));
-    meta.push(p[6] ? 'Mutopia' : 'PDMX');
+    meta.push(LIB_SRC[p[6]]);
     html += `<button class="librow${ri === lib.active ? ' cur' : ''}${ri === lib.loadingRow ? ' load' : ''}" data-r="${ri}">
       <span class="lt">${esc(lib.cat.t[p[1]])}</span>
       <span class="lm">${lib.cat.c[p[0]] ? `<b>${esc(lib.cat.c[p[0]])}</b>` : ''}<span>${meta.join(' · ')}</span>
@@ -904,7 +906,7 @@ async function libPlay(ri, file = -1) {
 async function openShared(o) {
   try {
     await libLoad();
-    const fi = lib.cat.f.indexOf(o.song), ri = fi < 0 ? -1 : lib.cat.p.findIndex(p => p[2] === fi || p[3] === fi);
+    const fi = lib.cat.f.indexOf(lib.cat.r?.[o.song] ?? o.song), ri = fi < 0 ? -1 : lib.cat.p.findIndex(p => p[2] === fi || p[3] === fi);
     if (ri < 0) { toast('The shared piece is not in the library any more'); return; }
     await libPlay(ri, fi);
   } catch (e) { toast('The shared piece could not be loaded: ' + e.message, 5000); }
