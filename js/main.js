@@ -839,12 +839,12 @@ async function loadFile(file, opts = {}) {
 // Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte],
 // r=file sostituiti {vecchio: nuovo}, per i collegamenti già condivisi
 const LIB_SRC = ['PDMX', 'Mutopia', 'AlexTech', 'DCML', 'ASAP', 'CCARH', 'NIFC'];
-const LIB_DIR = './lib/', LIB_V = 8;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
+const LIB_DIR = './lib/', LIB_V = 9;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
 const lib = { cat: null, bytes: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
 const libEl = $('#library'), libList = $('#libList');
 const LIB_ROW_H = 46;
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const libDur = (s) => s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
+const libDur = (s) => s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
 
 // Il catalogo (1 MB) si scarica appena si apre la pagina e i campioni (60 MB) lo aspettano: insieme si dividono la linea.
 // Si decomprime solo quando serve.
