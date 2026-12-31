@@ -36,7 +36,9 @@ try {
   if ((saved.prefV ?? 0) < 10 && saved.body === 5) delete saved.body;
   // corpo dei bassi riportato a 300%: chi aveva il default 800% passa al nuovo
   if ((saved.prefV ?? 0) < 11 && saved.body === 8) delete saved.body;
-  Object.assign(P, saved, { prefV: 11 });
+  // Expression a 100%, il punto più vicino ai pianisti veri: chi aveva il vecchio default (60%) passa al nuovo
+  if ((saved.prefV ?? 0) < 12 && saved.express === 0.6) delete saved.express;
+  Object.assign(P, saved, { prefV: 12 });
 } catch (e) { /* storage non disponibile */ }
 // un collegamento condiviso (#p=...) prevale sulle preferenze salvate: è quello che l'amico ha tarato
 // (solo voci note e nei limiti dei cursori); può portare anche brano della libreria, tempo, trasposizione e sezione A-B

@@ -104,7 +104,7 @@ pedale non viene mai applicato.
 ## Interpretazione
 
 Quasi tutta la libreria è scritta a velocità unica e a tempo di metronomo. **Expression** (Regolazioni → Sound, default
-60%) dà a questi brani, e solo a questi, quello che ci metterebbe un pianista. `js/express.js`, nell'ordine:
+100%) dà a questi brani, e solo a questi, quello che ci metterebbe un pianista. `js/express.js`, nell'ordine:
 
 1. **Analisi**: la melodia è la nota più acuta di ogni attacco, se non riempie sotto una nota tenuta; le frasi si tagliano
    dove la melodia respira (nota lunga, pausa, inizio di battuta) cercando lunghezze regolari.
@@ -125,7 +125,8 @@ Lo spartito si impagina sempre sui valori scritti.
 ogni nota suonata abbinata a quella scritta. Nel repo entrano solo i numeri ricavati, non i dati. Per rifare il confronto:
 `node --import ./test/register.mjs scripts/compare-vienna.mjs <cartella vienna4x22>`. Somiglianza alla media dei 22 (tra
 parentesi quella di un singolo pianista): dinamica 0,76 (0,87), tempo 0,49 (0,88); accordo sul pedale 74% (74%). Prima della
-taratura: 0,57, 0,32 e 46%.
+taratura: 0,57, 0,32 e 46%. Il 100% è l'intensità più vicina alle esecuzioni vere: la dinamica dista in media 10,4 punti di
+velocità da ciascun pianista (tra loro distano 9,9; senza Expression 14,1; al 60% 11,2). Oltre il 120% ci si riallontana.
 
 ## Suonare
 

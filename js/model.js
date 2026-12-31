@@ -49,7 +49,7 @@ export const DEFAULTS = {
   body: 3.0,      // motore ibrido: corpo dei bassi dalla corda fisica (passa-basso 180 Hz, Do1-Mi2 pieno, nullo da Sol3);
                   // fondamentale di Re♭2: −33 dB senza, −10 a 2, −4 a 4 (video −1); 3 scelto all'ascolto
   velGain: 1.0,   // amplificazione delle velocità del file (moltiplicatore)
-  express: 0.6,   // interpretazione dei brani piatti (express.js): 0 = come sono scritti
+  express: 1,     // interpretazione dei brani piatti (express.js): 0 = come sono scritti, 1 = il più vicino ai pianisti
   autoPedal: 1,   // pedale di sostenuto automatico quando il file non ne contiene i dati
   soundboard: 0.85,
   reverb: 0.25,   // default del motore ibrido (scelto all'ascolto); il fisico ha il suo, vedi ENGINE_REVERB
@@ -61,7 +61,7 @@ export const DEFAULTS = {
   bass: 0,       // peso dei bassi (dB, mensola a 90 Hz): 0 = naturale; ~24 = media 50-100 Hz del video "simulazione fisica" (fondamentali piene)
   presence: 0,    // presenza a 4 kHz (dB): spenta, alzarla rende udibile un crepitio d'attacco
   volume: 1.0,
-  prefV: 11,       // versione delle preferenze salvate (migrazioni in main.js)
+  prefV: 12,       // versione delle preferenze salvate (migrazioni in main.js)
   loud: 0,        // compressione "loudness" leggera: alza i pianissimo (0 = spenta)
   maxVoices: 56,
 };
