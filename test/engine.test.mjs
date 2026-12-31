@@ -172,3 +172,20 @@ test('una corda: suono più velato, non solo più piano', fixed(() => {
   const f = (c, l) => 440 * 2 ** ((c - 69) / 12), x = [0, 127].map(u => { const h = hybrid([{ t: 0, type: 'cc', cc: 67, v: u }, { t: 0, type: 'on', k: 60, v: 60 }], f); h.run(0.1); return h.eng.ks[39].inst[0]; });
   assert.ok(x[1].g < x[0].g && x[1].sh < x[0].sh - 0.2 && x[1].uc > 0 && x[0].uc === 0);
 }));
+
+test('strati di campioni in arrivo: suona il più vicino già caricato, al livello di quello che manca', fixed(() => {
+  const NL = 8, noms = [30, 40, 50, 62, 76, 92, 108, 124], row = (f) => Array.from({ length: 30 }, () => Array.from({ length: NL }, (_, i) => f(i)));
+  const pcm = Array.from({ length: NL }, () => new Int16Array(200)), k = 39;
+  const eng = new PianoEngine(SR, { design: DES, params: { velCurve: 1, maxVoices: 64, engine: 'hybrid' } });
+  eng.smp = { noms, lv: row(i => -20 + i), br: row(i => -30 + 2 * i), fc: Array(30).fill(1500), data: row(() => null) };
+  const hit = (v, t) => { eng.sampleOn(k, v, t); const o = eng.ks[k].inst.at(-1); return o && { l: pcm.indexOf(o.buf), g: o.g }; };
+  const add = (l) => eng.smp.data.forEach(d => { d[l] = pcm[l]; });
+  assert.equal(hit(76, 0), undefined, 'nessuno strato: nessun suono, nessun errore');
+  add(4);
+  assert.deepEqual([30, 76, 124].map((v, i) => hit(v, 10 * i + 10).l), [4, 4, 4]);
+  assert.equal(hit(76, 40.2).l, 4); assert.equal(hit(76, 40.4).l, 4, 'ribattuta con uno strato solo');
+  const alone = hit(108, 60).g; add(6); add(2);
+  const own = hit(108, 80);
+  assert.deepEqual([own.l, hit(30, 100).l, hit(76, 120).l], [6, 2, 4]);
+  assert.ok(Math.abs(20 * Math.log10(alone / own.g) - 2) < 1e-6, 'compensa la differenza di livello tra gli strati');
+}));

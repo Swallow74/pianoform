@@ -191,6 +191,12 @@ comincia già con 2 secondi di silenzio non ne aggiunge altri; la battuta a vuot
 brano, non quando si riprende a metà né nei giri della sezione A-B. Su linea lenta un secondo tocco su Play parte subito, con il
 modello fisico.
 
+**Campioni a strati**: si suona appena arriva il primo strato di velocità (il medio, 7 MB); gli altri sette e le code si
+scaricano in sottofondo, uno alla volta, dal più utile (`SMP_ORDER` in `js/audio.js`). Finché ne manca uno, il worklet usa il più
+vicino già arrivato e lo riporta al livello e alla brillantezza giusti: con uno strato solo lo scarto dal pianoforte completo è
+al massimo 0,5 dB di livello e 0,6 dB per ottava di timbro, tra velocità 35 e 120. A 20 Mbit/s la prima nota
+campionata arriva dopo 3 s invece di 28. Uno strato che non si scarica viene ritentato ogni 5 s; l'export WAV li aspetta tutti.
+
 ## Studiare
 
 - **Spartito**: pulsante "Score"; chiavi, armatura, stanghette e travature da MusicXML e dai MIDI

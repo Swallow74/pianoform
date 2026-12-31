@@ -253,7 +253,7 @@ function setRate(r) {
 let startCue = null;          // inizio della prima nota: "Starting…" copre i silenzi iniziali lunghi
 let playRun = 0, waiting = 0; // Play richiesto (istante) ma motore non ancora pronto: note cadenti non ancora disegnate
 
-// Pronto davvero: contesto audio acceso, campioni già nel worklet (il ping passa dopo di loro) e worklet che risponde.
+// Pronto davvero: contesto audio acceso, primo strato di campioni già nel worklet (il ping passa dopo) e worklet che risponde.
 async function engineReady() {
   await ensureAudio();
   const g = G;

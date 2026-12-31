@@ -394,7 +394,7 @@ export class PianoEngine {
   sampleOn(k, vel, t = 0) {
     const S = this.smp, m = k + LOW, ci = Math.min(S.data.length - 1, Math.round(k / 3)), c = LOW + ci * 3;
     const x = Math.max(1, Math.pow(Math.min(127, vel) / 127, this.P.velCurve) * 127);
-    const N = S.noms, lv = S.lv[ci], br = S.br[ci];
+    const N = S.noms, lv = S.lv[ci], br = S.br[ci], D = S.data[ci];
     let j = 0; while (j < N.length - 2 && x > N[j + 1]) j++;
     const ul = Math.min(1, Math.max(0, (x - N[j]) / (N[j + 1] - N[j])));
     const lvT = lv[j] + (lv[j + 1] - lv[j]) * ul;
@@ -407,8 +407,15 @@ export class PianoEngine {
     if (t - s.lastT < 1.5) {
       const pool = [j, j + 1], far = ul < 0.5 ? j - 1 : j + 2;
       if (m < 75 && far >= 0 && far < N.length && lvT - lv[far] < 6) pool.push(far);
-      const other = pool.filter(x => x !== s.lastL);
-      li = other[Math.floor(Math.random() * other.length)];
+      const other = pool.filter(x => x !== s.lastL && D[x]);
+      if (other.length) li = other[Math.floor(Math.random() * other.length)];
+    }
+    // strato non ancora scaricato: il più vicino tra quelli arrivati, riportato anche lui a livello e brillantezza giusti
+    if (!D[li]) {
+      let b = -1;
+      for (let i = 0; i < N.length; i++) if (D[i] && (b < 0 || Math.abs(N[i] - x) < Math.abs(N[b] - x))) b = i;
+      if (b < 0) return;
+      li = b;
     }
     s.lastT = t; s.lastL = li;
     // micro-variazioni a ogni colpo: ±0,5 dB, ±1 cent, ±1 dB di brillantezza
@@ -423,7 +430,7 @@ export class PianoEngine {
     // suoni si sommano. Restano i due precedenti più forti: gli altri sono coperti e costerebbero calcolo.
     if (!s.inst.length) s.ch = this.character(k, m - c);
     else for (const o of s.inst.filter(o => !o.kill).sort((a, b) => b.e - a.e).slice(2)) o.kill = true;
-    s.inst.push({ buf: S.data[ci][li], tl: tl ? tl.d : null, tr: tl ? tl.r / this.fs : 0, pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, res: 0, e: 0, age: 0, xc: SYM_A, xm: 0, xn: 0, uc: uc * UNA_TAIL, kill: false,
+    s.inst.push({ buf: D[li], tl: tl ? tl.d : null, tr: tl ? tl.r / this.fs : 0, pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, res: 0, e: 0, age: 0, xc: SYM_A, xm: 0, xn: 0, uc: uc * UNA_TAIL, kill: false,
       // mensola di 1° ordine a fc: brillantezza dello strato riportata a quella della velocità suonata
       sh: Math.abs(shelf) > 0.05 ? 10 ** (shelf / 20) - 1 : 0, sa: (1 - tw) / (1 + tw), hl: 0, hr: 0, xl: 0, xr: 0 });
     // polifonia: oltre il limite si spegne l'istanza più debole (chi è già in coda vale ~30 dB meno)
@@ -772,6 +779,7 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
         else if (m.type === 'clear') e.clear();
         else if (m.type === 'silence') e.silence();
         else if (m.type === 'samples') e.smp = { noms: m.noms, lv: m.lv, br: m.br, fc: m.fc, tune: m.tune, kdb: m.kdb, data: m.data };
+        else if (m.type === 'layer') m.pcm.forEach((d, i) => { e.smp.data[i][m.l] = d; });
         else if (m.type === 'ping') this.port.postMessage({ type: 'pong' });
         else if (m.type === 'tails') { if (e.smp) e.smp.tails = m.tails; }
       };

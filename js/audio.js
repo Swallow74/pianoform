@@ -107,7 +107,7 @@ export async function buildGraph(ctx, P, extra = {}) {
   const design = extra.design || designAll(P, ctx.sampleRate);
   const boards = await loadBoards(ctx);
   // export offline: i campioni entrano nel costruttore, così le prime note non partono senza
-  const samples = extra.events && P.engine === 'hybrid' ? await sampleData(ctx).catch(() => null) : null;
+  const samples = extra.events && P.engine === 'hybrid' ? await sampleData(ctx) : null;
   if (samples) samples.tails = await tailsOrNull();
   const node = new AudioWorkletNode(ctx, 'pianoform-piano', {
     numberOfInputs: 0, numberOfOutputs: 3, outputChannelCount: [2, 3, 2],
@@ -261,31 +261,43 @@ const SMP_BR = [
 const SMP_TUNE = [0, 2, 0, 0, 0, -2, 0, -2, 0, 0, -2, -1, 0, -1, -1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -1, 0, 1, 1, 0, 1, 1, 0, 1, -2, 0, -1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0, 1, -1, 0, 2, 0, 0, 2, 0, 0, 2, -1, 0, 1, 0, 0, 2, -2, 0, 4, -2, 0, 1, -4, 0, 1, -4, 0];
 const SMP_KDB = [0, 0.07, -0.09, 0, 0.11, -0.06, 0, 0.1, -0.04, 0, 0.03, -0.04, 0, 0.1, -0.19, 0, 0.2, -0.14, 0, 0.17, -0.13, 0, 0.14, -0.12, 0, 0.11, -0.12, 0, 0.12, -0.15, 0, 0.14, -0.14, 0, 0.14, -0.14, 0, 0.1, -0.19, 0, 0.2, -0.2, 0, 0.21, -0.18, 0, 0.14, -0.21, 0, 0.21, -0.18, 0, 0.15, -0.13, 0, 0.06, -0.09, 0, 0.01, 0.04, 0, -0.11, 0.09, 0, -0.23, 0.17, 0, -0.29, 0.28, 0, -0.4, 0.39, 0, -0.42, 0.42, 0, -0.43, 0.41, 0, -0.46, 0.46, 0, -0.47, 0.43, 0, -0.54, 0.51, 0];
 const SMP_FC = [1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1760, 2093, 2489, 2960, 3520, 4186, 4978, 5920, 7040, 8000, 8000, 8000, 8000, 8000];
+// Si suona appena c'è il primo strato (medio, ~7 MB su 60); gli altri arrivano in sottofondo, dal più utile, e finché ne
+// manca uno il worklet usa il più vicino già caricato. Indici in SMP_LAYERS.
+const SMP_ORDER = [4, 6, 2, 5, 3, 7, 1, 0];
 // in memoria restano solo i FLAC compressi (~60 MB): il PCM Int16 (~310 MB) viene trasferito al worklet
 // senza copie sul thread principale. Cambio di latenza e WAV lo ridecodificano
-let smpRaw = null;
-// avanzamento del caricamento (download + decodifica, un passo per file): lo legge l'interfaccia
+const smpRaw = [];   // per strato: le promesse dei suoi 30 file
+// avanzamento del caricamento (un passo per file): lo legge l'interfaccia
 export const smpProgress = { done: 0, total: 0 };
 // cosa deve scaricarsi prima dei campioni, che altrimenti si prendono la linea (al massimo 5 s di attesa)
 export const smpAfter = { ready: null };
-const SMP_NL = SMP_LAYERS.length;
-const smpBundle = (flat) => ({
-  noms: SMP_NOMS, lv: SMP_LV, br: SMP_BR, fc: SMP_FC, tune: SMP_TUNE, kdb: SMP_KDB,
-  data: SMP_KEYS.map((_, i) => flat.slice(i * SMP_NL, i * SMP_NL + SMP_NL)),
+const smpTables = () => ({ noms: SMP_NOMS, lv: SMP_LV, br: SMP_BR, fc: SMP_FC, tune: SMP_TUNE, kdb: SMP_KDB, data: SMP_KEYS.map(() => new Array(SMP_LAYERS.length).fill(null)) });
+const smpFetch = (n, priority = 'auto') => fetch(new URL(`../samples/${n}.flac?v=4`, import.meta.url), { priority }).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
+const layerRaw = (l) => smpRaw[l] ??= SMP_KEYS.map(c => {
+  const p = smpFetch(`${c}v${SMP_LAYERS[l]}`, l === SMP_ORDER[0] ? 'auto' : 'low');
+  p.catch(() => { smpRaw[l] = null; });   // al prossimo tentativo si riscarica
+  return p;
 });
-const smpFetch = (n) => fetch(new URL(`../samples/${n}.flac?v=4`, import.meta.url)).then(r => { if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); });
-async function sampleData(ctx) {
-  const nf = SMP_KEYS.length * SMP_LAYERS.length;
-  Object.assign(smpProgress, { done: smpRaw ? nf : 0, total: 2 * nf });
-  if (!smpRaw) await Promise.race([smpAfter.ready, new Promise(r => setTimeout(r, 5000))]);
-  smpRaw = smpRaw || await Promise.all(SMP_KEYS.flatMap(c => SMP_LAYERS.map(l =>
-    smpFetch(`${c}v${l}`).then(b => { smpProgress.done++; return b; }))));
+// uno alla volta: la decodifica in float32 è pesante, si tiene solo l'int16
+async function layerPcm(ctx, l, count) {
   const out = [];
-  for (const raw of smpRaw) {   // uno alla volta: la decodifica in float32 è pesante, si tiene solo l'int16
-    out.push(toInt16(await ctx.decodeAudioData(raw.slice(0))));
-    smpProgress.done++;
+  for (const p of layerRaw(l)) {
+    out.push(toInt16(await ctx.decodeAudioData((await p).slice(0))));
+    if (count) smpProgress.done++;
   }
-  return smpBundle(out);
+  return out;
+}
+// tutti gli strati, per l'export; se uno non si scarica bastano gli altri, null se non ce n'è nessuno
+async function sampleData(ctx) {
+  const S = smpTables();
+  let n = 0;
+  Object.assign(smpProgress, { done: 0, total: SMP_KEYS.length * SMP_LAYERS.length });
+  for (const l of SMP_ORDER) {
+    const pcm = await layerPcm(ctx, l, true).catch(e => { console.warn(`Strato ${SMP_LAYERS[l]} non disponibile`, e); });
+    if (pcm) { pcm.forEach((d, i) => { S.data[i][l] = d; }); n++; }
+  }
+  smpProgress.total = 0;
+  return n ? S : null;
 }
 function toInt16(b) {
   const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L, o = new Int16Array(L.length * 2);
@@ -306,16 +318,33 @@ async function tailData() {
     ctxs[r] = ctxs[r] || new OfflineAudioContext(2, 1, r);
     out.push({ d: toInt16(await ctxs[r].decodeAudioData(raw.slice(0))), r });
   }
-  return SMP_KEYS.slice(0, TAIL_NOTES).map((_, i) => out.slice(i * SMP_NL, i * SMP_NL + SMP_NL));
+  return SMP_KEYS.slice(0, TAIL_NOTES).map((_, i) => out.slice(i * SMP_LAYERS.length, (i + 1) * SMP_LAYERS.length));
 }
 const tailsOrNull = () => tailData().catch(e => { console.warn('Code dei campioni non disponibili: le note gravi finiscono a 8 s', e); return null; });
+// g.smpReady si risolve con il primo strato: da lì si suona con i campioni
 export function ensureSamples(g) {
-  if (!g.smpReady) g.smpReady = sampleData(g.ctx).then(d => {
-    g.node.port.postMessage({ type: 'samples', ...d }, d.data.flat().map(a => a.buffer));
-    // le code arrivano dopo, senza far aspettare: si suona già
-    tailsOrNull().then(t => t && g.node.port.postMessage({ type: 'tails', tails: t }, t.flat().map(q => q.d.buffer)));
-  }).catch(e => { console.warn('Campioni non disponibili: resta il modello fisico', e); g.smpReady = null; smpProgress.total = 0; smpProgress.failed = true; });
+  if (!g.smpReady) g.smpReady = firstLayer(g).then(() => { otherLayers(g); })
+    .catch(e => { console.warn('Campioni non disponibili: resta il modello fisico', e); g.smpReady = null; smpProgress.total = 0; smpProgress.failed = true; });
   return g.smpReady;
+}
+const sendLayer = (g, l, pcm) => g.node.port.postMessage({ type: 'layer', l, pcm }, pcm.map(a => a.buffer));
+async function firstLayer(g) {
+  const l = SMP_ORDER[0];
+  Object.assign(smpProgress, { done: 0, total: SMP_KEYS.length });
+  if (!smpRaw[l]) await Promise.race([smpAfter.ready, new Promise(r => setTimeout(r, 5000))]);
+  const pcm = await layerPcm(g.ctx, l, true);
+  g.node.port.postMessage({ type: 'samples', ...smpTables() });
+  sendLayer(g, l, pcm);
+}
+async function otherLayers(g) {
+  const todo = SMP_ORDER.slice(1);
+  for (let miss = 0; todo.length && miss < 10 && g.ctx.state !== 'closed';) {
+    try { sendLayer(g, todo[0], await layerPcm(g.ctx, todo[0])); todo.shift(); }
+    catch (e) { miss++; console.warn(`Strato ${SMP_LAYERS[todo[0]]} non disponibile, riprovo`, e); await new Promise(r => setTimeout(r, 5000)); }
+  }
+  if (g.ctx.state === 'closed') return;
+  const t = await tailsOrNull();
+  if (t) g.node.port.postMessage({ type: 'tails', tails: t }, t.flat().map(q => q.d.buffer));
 }
 
 // Pausa/stop: taglio netto. Il worklet azzera corde e risonanze; le code della tavola e della sala stanno
