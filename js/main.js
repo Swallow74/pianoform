@@ -814,24 +814,32 @@ async function loadFile(file, opts = {}) {
 // r=file sostituiti {vecchio: nuovo}, per i collegamenti già condivisi
 const LIB_SRC = ['PDMX', 'Mutopia', 'AlexTech'];
 const LIB_DIR = './lib/', LIB_V = 6;     // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
-const lib = { cat: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
+const lib = { cat: null, bytes: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
 const libEl = $('#library'), libList = $('#libList');
 const LIB_ROW_H = 46;
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const libDur = (s) => s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
 
+// Il catalogo (1 MB) si scarica appena si apre la pagina: più tardi dividerebbe la linea con i 60 MB dei campioni.
+// Si decomprime solo quando serve.
+const libFetch = () => lib.bytes ??= (async () => {
+  let res = await fetch(`${LIB_DIR}catalog.json.gz?v=${LIB_V}`);
+  if (!res.ok) res = await fetch(`${LIB_DIR}catalog.json?v=${LIB_V}`);
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return new Uint8Array(await res.arrayBuffer());
+})().catch((e) => { lib.bytes = null; throw e; });
+libFetch().catch(() => { /* offline: si riprova aprendo la libreria */ });
+
 async function libLoad() {
   if (lib.cat) return;
   if (!lib.loading) lib.loading = (async () => {
-    let res = await fetch(`${LIB_DIR}catalog.json.gz?v=${LIB_V}`);
-    if (!res.ok) res = await fetch(`${LIB_DIR}catalog.json?v=${LIB_V}`);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const bytes = new Uint8Array(await res.arrayBuffer());
+    const bytes = await libFetch();
     let text;
     if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
       text = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).text();
     } else text = new TextDecoder().decode(bytes);
     lib.cat = JSON.parse(text);
+    lib.bytes = null;
     lib.rows = lib.cat.p.map((p, i) => {
       const hay = deaccLite(lib.cat.c[p[0]] + ' ' + lib.cat.t[p[1]]);
       return { p, i, hay };
