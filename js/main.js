@@ -208,6 +208,8 @@ function bsearch(arr, t, f) { let lo = 0, hi = arr.length; while (lo < hi) { con
 
 // amplificazione delle velocità: alcuni file usano scale di velocità molto diverse
 // (trascrizioni con mediana 36 invece di 90) e suonerebbero troppo piano
+// si sente una nota se la sua traccia è accesa e se il tasto non lo sta già suonando un'altra voce
+const sounds = (n) => song.tracks[n.ti].on && !(n.twin && song.tracks[n.twin.ti].on);
 const velOf = (n) => Math.max(1, Math.min(127, Math.round(n.v * (P.velGain ?? 1) * (song.tracks[n.ti].gain ?? 1))));
 
 function ccAt(cc, t) {
@@ -306,7 +308,7 @@ function schedule() {
   while (pl.ni < N.length && N[pl.ni].start < hz) {
     if (wait) { if (startHold(hz)) break; continue; }
     const n = N[pl.ni++];
-    if (!song.tracks[n.ti].on) continue;
+    if (!sounds(n)) continue;
     out.push({ t: ctxTime(n.start) + n.lag, type: 'on', k: n.k, v: velOf(n) });
     pl.pending.push({ s: n.end, k: n.k });
   }
@@ -729,7 +731,7 @@ async function exportWav() {
     const off = new OfflineAudioContext(2, Math.ceil(dur * sr), sr);
     const events = [];
     for (const n of song.notes) {
-      if (!song.tracks[n.ti].on) continue;
+      if (!sounds(n)) continue;
       events.push({ t: 0.2 + n.start / pl.rate + n.lag, type: 'on', k: n.k, v: velOf(n) }, { t: 0.2 + n.end / pl.rate, type: 'off', k: n.k });
     }
     for (const c of song.controls) events.push({ t: 0.2 + c.t / pl.rate, type: 'cc', cc: c.cc, v: c.v });

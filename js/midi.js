@@ -152,15 +152,27 @@ export function spell(notes, keys = []) {
   });
 }
 
+// Un tasto fa una cosa sola per volta. Ribattuto prima del rilascio: la nota precedente si chiude. Suonato da due voci
+// insieme (unisono): un colpo solo, tenuto quanto la più lunga; la seconda nota rimanda alla prima con `twin`.
+export function oneKey(notes) {
+  const last = new Map();                                  // tasto → note che lo tengono giù (più d'una solo negli unisoni)
+  for (const n of notes) {
+    const held = last.get(n.k);
+    n.twin = null;
+    if (held && n.start - held[0].start < 0.02) {
+      n.twin = held[0]; held.push(n);
+      const end = Math.max(...held.map(h => h.end));
+      for (const h of held) h.end = end;
+      continue;
+    }
+    if (held) for (const h of held) if (h.end > n.start - 0.004) h.end = Math.max(h.start + 0.02, n.start - 0.004);
+    last.set(n.k, [n]);
+  }
+}
+
 export function finalize(notes, controls, tracks, format = 1, keys) {
   notes.sort((a, c) => a.start - c.start || a.k - c.k);
-  // stessa nota ribattuta prima del rilascio: chiude la precedente
-  const last = new Map();
-  for (const n of notes) {
-    const p = last.get(n.k);
-    if (p && p.end > n.start - 0.004) p.end = Math.max(p.start + 0.02, n.start - 0.004);
-    last.set(n.k, n);
-  }
+  oneKey(notes);
   keys = keySigs(notes, keys);
   spell(notes, keys);
   controls.sort((a, c) => a.t - c.t);

@@ -133,3 +133,13 @@ test('grafia: l\'armatura del MIDI decide tra enarmoniche, un Do maggiore da sol
   assert.deepEqual(alts(-6, [66, 70, 73]), [-1, -1, -1]);      // Sol♭ Si♭ Re♭
   assert.deepEqual(alts(0, [63, 65, 67, 68, 70, 72, 74, 75]), [-1, 0, 0, -1, -1, 0, 0, -1]);   // Mi♭ maggiore
 });
+
+test('unisono: un colpo solo, tenuto quanto la voce più lunga, chiuso dalla ribattuta', () => {
+  const mk = (k, start, end, tr) => ({ k, v: 80, start, end, tr });
+  const s = finalize([mk(60, 0, 2, 0), mk(60, 0, 0.5, 1), mk(60, 1.5, 2, 0), mk(64, 0, 1, 0)], [], [{ id: 0, name: 'R' }, { id: 1, name: 'L' }]);
+  const [a, b, c] = s.notes.filter(n => n.k === 60);
+  assert.equal(b.twin, a); assert.equal(a.twin, null); assert.equal(c.twin, null);
+  assert.equal(a.end, b.end);
+  assert.ok(Math.abs(a.end - 1.496) < 1e-9, `${a.end}: non 20 ms, e non oltre la ribattuta`);
+  assert.equal(c.end, 2);
+});

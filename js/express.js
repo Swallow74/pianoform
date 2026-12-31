@@ -4,6 +4,7 @@
 // Le note tengono i valori scritti in s0, e0, v0 (li mette finalize); qui si calcolano quelli suonati
 // (start, end, v, lag). Battute e pedali si spostano insieme alle note: song.grid0 → grid, controls0 → controls.
 import { beatAt, beatLen } from './beats.js?v=1';
+import { oneKey } from './midi.js?v=64';
 
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1] || 0; };
@@ -137,14 +138,9 @@ export function express(song, amount, timing = true) {
       }
     }
   }
-  const last = new Map();
+  if (song.warp) for (const n of N) { n.start = toPlayed(song, n.start); n.end = toPlayed(song, n.end); }
+  if (on) oneKey(N);
   let maxDur = 0;
-  for (const n of N) {
-    if (song.warp) { n.start = toPlayed(song, n.start); n.end = toPlayed(song, n.end); }
-    const p = last.get(n.k);
-    if (on && p && p.end > n.start - 0.004) p.end = Math.max(p.start + 0.02, n.start - 0.004);   // un tasto non si ribatte da premuto
-    last.set(n.k, n);
-  }
   for (const n of N) maxDur = Math.max(maxDur, n.end - n.start);
   song.maxDur = maxDur;
   song.duration0 ??= song.duration;
