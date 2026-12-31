@@ -153,8 +153,7 @@ syncViewUI();
 function syncViewUI() { $('#speed').closest('.ctl').hidden = UI.view === 'keys'; }   // la vista piatta usa solo il look-ahead
 let G = null;              // grafo audio
 let song = bachPrelude();
-const DEMO = 'J. S. Bach — Prelude in C major, BWV 846';
-let songName = DEMO;
+let songName = 'J. S. Bach — Prelude in C major, BWV 846';
 let songFile = '';                 // file di provenienza (tooltip del titolo)
 let songLib = null;                // file della libreria, per i collegamenti condivisi
 const levels = new Float32Array(KEYS);
@@ -220,8 +219,13 @@ function ccAt(cc, t) {
   return v;
 }
 
+// Un brano non comincia di colpo: dall'inizio il tempo parte LEAD secondi (veri) prima della prima nota, quindi anche sotto
+// zero. Spartito e note cadenti si muovono già, e le prime note arrivano al worklet molto prima di dover suonare.
+const LEAD = 2;
+const startPos = () => Math.min(0, (song.notes[0]?.start ?? 0) - LEAD * pl.rate);
 function seek(t, keepPlaying = pl.playing) {
-  t = Math.max(0, Math.min(song.duration, t));
+  const first = keepPlaying && G ? startPos() : 0;
+  t = t === 0 ? first : Math.max(first, Math.min(song.duration, t));
   if (G) {
     G.node.port.postMessage({ type: 'clear' });
     const evs = [];
@@ -246,23 +250,39 @@ function setRate(r) {
   pl.rate = r;
 }
 
-let autoPlayTimer = 0;
-let notesHidden = false;      // attesa prima dell'avvio automatico: note cadenti non ancora disegnate
-let startCue = null;          // inizio della prima nota: fino ad allora resta visibile "Starting…" (copre i silenzi iniziali)
+let startCue = null;          // inizio della prima nota: "Starting…" copre i silenzi iniziali lunghi
+let playRun = 0, waiting = 0; // Play richiesto (istante) ma motore non ancora pronto: note cadenti non ancora disegnate
 
-function play() {
-  clearTimeout(autoPlayTimer);
-  notesHidden = false;
+// Pronto davvero: contesto audio acceso, campioni già nel worklet (il ping passa dopo di loro) e worklet che risponde.
+async function engineReady() {
+  await ensureAudio();
+  const g = G;
+  if (!g) return;
+  if (g.ctx.state !== 'running') await g.ctx.resume();
+  await g.smpReady;
+  await new Promise(r => { g.pong = r; g.node.port.postMessage({ type: 'ping' }); });
+}
+const cancelPlay = () => { playRun++; waiting = 0; };
+
+// Aspetta il motore, poi parte; dall'inizio il tempo scorre da LEAD secondi prima della prima nota (vedi seek).
+// Un secondo tocco su Play durante l'attesa (linea lenta) parte subito, con il modello fisico.
+async function play() {
+  const run = ++playRun, hurry = waiting && G;
+  waiting = performance.now();
+  if (!hurry) await engineReady();
+  if (run !== playRun) return;                               // stop o un altro brano nel frattempo
+  waiting = 0;
   if (!G) return;
-  if (G.ctx.state !== 'running') G.ctx.resume();
-  if (pl.scoreAt >= song.duration - 0.05) pl.scoreAt = 0;
-  seek(pl.scoreAt, true);
+  seek(pl.scoreAt >= song.duration - 0.05 ? 0 : pl.scoreAt, true);
   if (UI.countIn && !UI.wait) {                             // una battuta a vuoto, al tempo del brano
-    const g = song.grid, i = g?.length ? Math.max(0, beatAt(g, pl.scoreAt + 0.05)) : -1;
+    const g = song.grid, i = g?.length ? Math.max(0, beatAt(g, Math.max(0, pl.scoreAt) + 0.05)) : -1;
     const n = i >= 0 ? g[i].of : 4, d = i >= 0 ? beatLen(g, i) / pl.rate : 60 / metro.bpm;
-    for (let j = 0; j < n; j++) metroTick(pl.ctxAt + j * d, j === 0);
-    pl.ctxAt += n * d;
+    if (pl.scoreAt <= 0) pl.scoreAt = pl.vprev = pl.floor = Math.min(pl.scoreAt, -n * d * pl.rate);   // dentro l'attesa iniziale, non in più
+    else pl.ctxAt += n * d;
+    const t0 = ctxTime(Math.max(0, pl.scoreAt));
+    for (let j = 0; j < n; j++) metroTick(t0 - (n - j) * d, j === 0);
   }
+  schedule();                                                // le prime note vanno al worklet adesso, non al prossimo giro del timer
 }
 
 function pause() {
@@ -330,7 +350,7 @@ function schedule() {
   const lo = loopMode === 2 ? (ab.a ?? 0) : 0, hi = loopMode === 2 ? ab.b : song.duration;
   if (hi != null && s > hi) {
     if (loopMode && UI.ramp && pl.rate < 1) setTempo(Math.min(100, Math.round(pl.rate * 100) + UI.ramp));   // ogni giro un po' più svelto
-    seek(lo, loopMode > 0);
+    seek(loopMode === 2 ? lo || 1e-6 : lo, loopMode > 0);     // la sezione A-B ricomincia subito, senza l'attesa d'inizio brano
   }
 }
 setInterval(() => { schedule(); metroRun(); }, 30);
@@ -617,6 +637,7 @@ function ensureAudio() {
     G = await buildGraph(ctx, P);
     G.node.port.onmessage = (e) => {
       if (e.data.type === 'levels') { levels.set(e.data.levels); voices = e.data.active; }
+      else if (e.data.type === 'pong') G.pong?.();
     };
     pl.ctxAt = ctx.currentTime;
     $('#stat').title = `Strings sounding now · audio at ${(ctx.sampleRate / 1000).toFixed(1)} kHz · latency depends on the device (Audio latency, below)`;
@@ -631,14 +652,15 @@ function ensureAudio() {
 function rebuildAudio() {
   if (!G && starting) { starting.then(rebuildAudio); return; }
   if (!G) { toast(UI.lat === 'balanced' ? 'Audio latency: balanced' : 'Audio latency: low'); return; }
-  const wasPlaying = pl.playing, t = Math.min(scoreNow(), song.duration);
+  const wasPlaying = pl.playing || waiting, t = Math.max(0, Math.min(scoreNow(), song.duration));
+  cancelPlay();
   metroReset();
   for (const [, m] of [...held]) noteOff(m); held.clear();
   for (const m of [...live.keys()]) noteOff(m);
   pl.scoreAt = t; pl.playing = false;
   const old = G; G = null; starting = null;
   try { old.ctx.close(); } catch (e) { /* già chiuso */ }
-  ensureAudio().then(() => { seek(t, wasPlaying); }).catch(() => {});
+  ensureAudio().then(() => { seek(t, false); if (wasPlaying) play(); }).catch(() => {});
   toast(UI.lat === 'balanced' ? 'Audio latency: balanced — better for streaming and weak devices' : 'Audio latency: low — best for playing');
 }
 
@@ -804,13 +826,12 @@ async function loadFile(file, opts = {}) {
     setTranspose(0, false);
     const title = opts.title || songDisplayName(s, file.name);
     songName = opts.composer ? `${opts.composer} — ${title}` : title;
+    cancelPlay();
     pl.playing = false; seek(0, false);
     refreshSong();
     if (!opts.noRecent) addRecent(file.name, songName, buf, opts.asIs, !!songLib).catch((e) => console.warn('Recenti non salvati:', e));
-    await ensureAudio();
-    clearTimeout(autoPlayTimer);
-    notesHidden = true; autoPlayTimer = setTimeout(play, 2000);
     startCue = s.notes.find((n) => s.tracks[n.ti].on)?.start ?? null;
+    play();
   } catch (err) { console.error(err); toast('Cannot read the file: ' + err.message, 5000); }
 }
 
@@ -1008,7 +1029,7 @@ function applyShared(o) {
   const fin = Number.isFinite;
   if (fin(o.tr)) setTranspose(Math.max(-12, Math.min(12, Math.round(o.tr))));
   if (fin(o.rate)) setTempo(o.rate);
-  if (Array.isArray(o.ab) && fin(o.ab[0]) && fin(o.ab[1]) && o.ab[0] >= 0 && o.ab[0] < o.ab[1] && o.ab[1] <= song.duration) { [ab.a, ab.b] = o.ab.map(t => toPlayed(song, t)); loopMode = 2; seek(ab.a, false); refreshAB(); }
+  if (Array.isArray(o.ab) && fin(o.ab[0]) && fin(o.ab[1]) && o.ab[0] >= 0 && o.ab[0] < o.ab[1] && o.ab[1] <= song.duration) { [ab.a, ab.b] = o.ab.map(t => toPlayed(song, t)); loopMode = 2; seek(ab.a); refreshAB(); }
 }
 
 let libRenderQ = 0;
@@ -1095,9 +1116,9 @@ const applyExpression = (s) => express(s, P.express, !UI.wait && !metro.on);
 // La riapplica al brano aperto restando nello stesso punto della musica; false se il brano è già espressivo di suo.
 function reExpress() {
   if (!song.plain) return false;
-  const old = [scoreNow(), ab.a, ab.b].map(t => t == null ? null : toWritten(song, t));
+  const old = [scoreNow(), ab.a, ab.b].map(t => t == null || t < 0 ? t : toWritten(song, t));   // sotto zero: attesa iniziale
   applyExpression(song);
-  const [t, a, b] = old.map(t => t == null ? null : toPlayed(song, t));
+  const [t, a, b] = old.map(t => t == null || t < 0 ? t : toPlayed(song, t));
   ab.a = a; ab.b = b;
   score.setSong(song); refreshAB(); songMeta();
   seek(t);
@@ -1396,7 +1417,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 $('#btnPlay').onclick = async () => { await ensureAudio(); pl.playing ? pause() : play(); };
-function stop() { clearTimeout(autoPlayTimer); notesHidden = false; seek(0, false); if (G) cutTails(G); }
+function stop() { cancelPlay(); seek(0, false); if (G) cutTails(G); }
 const skip = async (d) => { await ensureAudio(); seek(scoreNow(latency()) + d); };
 $('#btnStop').onclick = stop;
 $('#btnStart').onclick = () => seek(0);
@@ -1425,7 +1446,7 @@ $('#btnLoop').onclick = () => {
   refreshAB();
   toast(loopMode === 0 ? 'Loop off' : loopMode === 1 ? 'Looping the whole piece' : `Looping section: ${fmt(ab.a)} – ${fmt(ab.b)}`);
 };
-$('#btnA').onclick = () => { const t = scoreNow(latency()); ab.a = t; if (ab.b != null && ab.b <= ab.a) ab.b = null; if (loopMode === 2 && ab.b == null) loopMode = 1; seek(t, pl.playing); refreshAB(); toast(`Point A: ${fmt(t)}`); };
+$('#btnA').onclick = () => { const t = Math.max(0, scoreNow(latency())); ab.a = t; if (ab.b != null && ab.b <= ab.a) ab.b = null; if (loopMode === 2 && ab.b == null) loopMode = 1; seek(t, pl.playing); refreshAB(); toast(`Point A: ${fmt(t)}`); };
 $('#btnB').onclick = () => {
   const t = scoreNow(latency());
   if (ab.a == null || t <= ab.a) { toast('Point B: set A first, then stop later'); return; }
@@ -1497,10 +1518,6 @@ $('#btnRecMid').onclick = exportMidi;
 $('#btnRecPlay').onclick = playRec;
 $('#btnCancel').onclick = () => wavStop?.();
 $('#wavFmt').onchange = (e) => { UI.wav = e.target.value; saveUi(); };
-$('#btnDemo').onclick = async () => {
-  await ensureAudio();
-  pl.playing = false; song = bachPrelude(); songName = DEMO; songFile = ''; songLib = null; setTranspose(0, false); seek(0, false); refreshSong(); play();
-};
 $('#btnBufMid').onclick = exportRecent;
 $('#btnScore').onclick = () => setScore(!scoreShown);
 $('#btnLink').onclick = async () => {
@@ -1786,27 +1803,24 @@ function frame(now) {
     const spie = document.querySelectorAll('#pedState i');
     spie.forEach((el, i) => el.classList.toggle('on', pedOn[i] === '1'));
   }
-  if (startCue != null) {
-    const on = notesHidden || (pl.playing && t < startCue);
-    if (!on) startCue = null;
-    $('#starting').hidden = !on;
-  }
+  if (startCue != null && pl.playing && t >= startCue) startCue = null;
+  $('#starting').hidden = !(waiting ? now - waiting > 150 : pl.playing && startCue != null && startCue - t > LEAD * pl.rate + 0.1);
   if (pl.playing || live.size || voices || view.flashes.length || keysView?.roll.length) awake = now;
   const calm = now - awake > 2500;
   if (calm) perf.n = perf.sum = 0; else watchFps(dt);
   if (!calm || now - drawn > 330) { drawn = now; view.draw({
-    now: t, dt, song: notesHidden || idle ? null : song, keys, keyColor, levels, dampOpen, pedals: ped,
+    now: t, dt, song: waiting && pl.scoreAt <= 0 || idle ? null : song, keys, keyColor, levels, dampOpen, pedals: ped,
     wait: pl.hold && pl.waitGroup ? pl.waitGroup.need : null,   // note attese in modalità aspetta
     playing: pl.playing, top: scoreBottom,
     win: kbWindow(),                                            // estensione fisica di una tastiera corta
   }); }
   if (!kbLayer.hidden) placeKeyLabels();
   if (!seeking) {
-    seekEl.value = song.duration ? t / song.duration : 0;
+    seekEl.value = song.duration ? Math.max(0, t) / song.duration : 0;
     seekEl.style.setProperty('--p', `${(seekEl.value * 100).toFixed(2)}%`);
-    setText($('#tNow'), fmt(t / pl.rate));
+    setText($('#tNow'), fmt(Math.max(0, t) / pl.rate));
   }
-  setText($('#tDur'), UI.remain ? '−' + fmt((song.duration - Math.min(t, song.duration)) / pl.rate) : fmt(song.duration / pl.rate));
+  setText($('#tDur'), UI.remain ? '−' + fmt((song.duration - Math.max(0, Math.min(t, song.duration))) / pl.rate) : fmt(song.duration / pl.rate));
   const bi = song.grid && t > 0 ? beatAt(song.grid, t + 0.02) : -1;
   setText($('#barNow'), bi >= 0 ? `${song.grid[bi].bar}.${song.grid[bi].beat + 1}` : '');
   if (metro.on) {                                            // agganciato al brano: il campo mostra il suo tempo

@@ -405,7 +405,7 @@ export class PianoView3D {
     this.sprites = [];
     for (let i = 0; i < NFLASH; i++) {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: gt, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false }));
-      sp.visible = false; S.add(sp); this.sprites.push(sp);
+      sp.frustumCulled = false; S.add(sp); this.sprites.push(sp);
     }
 
     // luci: chiave calda dall'alto a sinistra, controluce fredda, riempimento
@@ -533,7 +533,7 @@ export class PianoView3D {
     this.r.shadowMap.needsUpdate = true;
   }
 
-  setQuality(q) { this.quality = q; this.resize(); }
+  setQuality(q) { this.quality = q; this.warm = false; this.resize(); }
 
   // scritta sulla tavola: dice il motore in uso
   setEngine(e) {
@@ -727,6 +727,7 @@ export class PianoView3D {
     this.placeLabels();
     if (this.quality === 'alta') this.composer.render();
     else this.r.render(this.scene, this.cam);
+    this.warm = true;
   }
 
   placeLabels() { // etichette sotto i pedali, distanziate quanto basta per leggerle
@@ -782,7 +783,7 @@ export class PianoView3D {
     const list = this.flashes.slice(-NFLASH);
     for (let i = 0; i < NFLASH; i++) {
       const sp = this.sprites[i], f = list[i];
-      if (!f) { sp.visible = false; continue; }
+      if (!f) { sp.visible = !this.warm; sp.material.color.set(0); continue; }   // nel primo fotogramma si disegnano neri (invisibili): lo shader si compila lì, non alla prima nota
       const s = this.strings[f.k], age = Math.max(0, now - f.t), a = (1 - age / 0.5) * (0.5 + f.v / 110);
       const tt = Z_STRIKE - Z_AGR;
       sp.position.copy(V(s.o[0] + s.dir[0] * tt, s.y + 0.01, s.o[1] + s.dir[1] * tt));

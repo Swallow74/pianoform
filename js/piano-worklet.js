@@ -772,6 +772,7 @@ if (typeof AudioWorkletProcessor !== 'undefined') {
         else if (m.type === 'clear') e.clear();
         else if (m.type === 'silence') e.silence();
         else if (m.type === 'samples') e.smp = { noms: m.noms, lv: m.lv, br: m.br, fc: m.fc, tune: m.tune, kdb: m.kdb, data: m.data };
+        else if (m.type === 'ping') this.port.postMessage({ type: 'pong' });
         else if (m.type === 'tails') { if (e.smp) e.smp.tails = m.tails; }
       };
     }

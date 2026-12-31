@@ -183,6 +183,14 @@ velocità da ciascun pianista (tra loro distano 9,9; senza Expression 14,1; al 6
 - **Grafica automatica**: con "Graphics quality → automatic" la qualità scende se i fotogrammi sono lenti; a
   strumento fermo la scena si ridisegna 3 volte al secondo.
 
+## Inizio di un brano
+
+Play aspetta che il motore sia pronto (campioni già nel worklet, che risponde a un `ping`), poi il tempo parte 2 secondi
+prima della prima nota: spartito e note cadenti si muovono già e le prime note arrivano al worklet in anticipo. Un brano che
+comincia già con 2 secondi di silenzio non ne aggiunge altri; la battuta a vuoto sta dentro l'attesa. Vale dall'inizio del
+brano, non quando si riprende a metà né nei giri della sezione A-B. Su linea lenta un secondo tocco su Play parte subito, con il
+modello fisico.
+
 ## Studiare
 
 - **Spartito**: pulsante "Score"; chiavi, armatura, stanghette e travature da MusicXML e dai MIDI
