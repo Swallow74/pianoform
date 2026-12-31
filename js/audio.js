@@ -266,6 +266,8 @@ const SMP_FC = [1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500
 let smpRaw = null;
 // avanzamento del caricamento (download + decodifica, un passo per file): lo legge l'interfaccia
 export const smpProgress = { done: 0, total: 0 };
+// cosa deve scaricarsi prima dei campioni, che altrimenti si prendono la linea (al massimo 5 s di attesa)
+export const smpAfter = { ready: null };
 const SMP_NL = SMP_LAYERS.length;
 const smpBundle = (flat) => ({
   noms: SMP_NOMS, lv: SMP_LV, br: SMP_BR, fc: SMP_FC, tune: SMP_TUNE, kdb: SMP_KDB,
@@ -275,6 +277,7 @@ const smpFetch = (n) => fetch(new URL(`../samples/${n}.flac?v=4`, import.meta.ur
 async function sampleData(ctx) {
   const nf = SMP_KEYS.length * SMP_LAYERS.length;
   Object.assign(smpProgress, { done: smpRaw ? nf : 0, total: 2 * nf });
+  if (!smpRaw) await Promise.race([smpAfter.ready, new Promise(r => setTimeout(r, 5000))]);
   smpRaw = smpRaw || await Promise.all(SMP_KEYS.flatMap(c => SMP_LAYERS.map(l =>
     smpFetch(`${c}v${l}`).then(b => { smpProgress.done++; return b; }))));
   const out = [];

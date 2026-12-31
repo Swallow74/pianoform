@@ -2,7 +2,7 @@ import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } 
 import { SLIDERS, PERSONAL, cleanSetup, presetOf, packLink, unpackLink } from './setup.js?v=1';
 import { beatAt, beatLen } from './beats.js?v=1';
 import { HALLS, hallInfo } from './halls.js?v=1';
-import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=67';
+import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress, smpAfter } from './audio.js?v=67';
 import { parseMidi, autoPedal, writeMidi, transposeSong } from './midi.js?v=64';
 import { parseMusicXml, unzipMxl } from './xml.js?v=65';
 import { express, toPlayed, toWritten } from './express.js?v=1';
@@ -820,7 +820,7 @@ const LIB_ROW_H = 46;
 const esc = (s) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const libDur = (s) => s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : "";
 
-// Il catalogo (1 MB) si scarica appena si apre la pagina: più tardi dividerebbe la linea con i 60 MB dei campioni.
+// Il catalogo (1 MB) si scarica appena si apre la pagina e i campioni (60 MB) lo aspettano: insieme si dividono la linea.
 // Si decomprime solo quando serve.
 const libFetch = () => lib.bytes ??= (async () => {
   let res = await fetch(`${LIB_DIR}catalog.json.gz?v=${LIB_V}`);
@@ -828,7 +828,7 @@ const libFetch = () => lib.bytes ??= (async () => {
   if (!res.ok) throw new Error('HTTP ' + res.status);
   return new Uint8Array(await res.arrayBuffer());
 })().catch((e) => { lib.bytes = null; throw e; });
-libFetch().catch(() => { /* offline: si riprova aprendo la libreria */ });
+smpAfter.ready = libFetch().catch(() => { /* offline: si riprova aprendo la libreria */ });
 
 async function libLoad() {
   if (lib.cat) return;
