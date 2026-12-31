@@ -46,7 +46,7 @@ export const DEFAULTS = {
   velFixed: 0,    // 1..127: ignora il tocco e suona sempre a questa velocity (0 = spento)
   velLo: 0,       // calibrazione "suona il più piano e il più forte": i due estremi rilevati (0 = mai calibrata)
   velHi: 0,
-  body: 3.0,      // motore ibrido: corpo dei bassi dalla corda fisica (passa-basso 180 Hz, Do1-Mi2 pieno, nullo da Sol3);
+  body: 3.0,      // motore ibrido: corpo dei bassi: corda fisica sotto i 180 Hz fino al Do♯2, poi mensola sul campione, nulla dal Mi♭3;
                   // fondamentale di Re♭2: −33 dB senza, −10 a 2, −4 a 4 (video −1); 3 scelto all'ascolto
   velGain: 1.0,   // amplificazione delle velocità del file (moltiplicatore)
   express: 1,     // interpretazione dei brani piatti (express.js): 0 = come sono scritti, 1 = il più vicino ai pianisti

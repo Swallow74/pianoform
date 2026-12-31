@@ -13,14 +13,17 @@ const SMP_G = 1.2, SMP_VT = 0.985;
 // secondo da cui parte la coda a bassa risoluzione, che si incrocia con la fine del campione (vedi audio.js)
 const SMP_TAIL = 7.2;
 const cubic = (a, b, c, d, f) => b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)));
-// motore ibrido, corpo dei bassi: i campioni gravi hanno fondamentali deboli (Do1: −46 dB sotto il picco, che cade
-// sulla 4ª armonica) e suonano come note medie. Sotto il campione suona anche la corda fisica, filtrata a
-// BODY_FC: dà fondamentale e prime armoniche, il campione resta attacco e timbro. Peso pieno fino a Mi2, nullo da Sol3.
-const BODY_FC = 180, BODY_K0 = 40, BODY_K1 = 55;
+// motore ibrido, corpo dei bassi. I campioni fino al Do♯2 hanno la fondamentale debole (Do1: −46 dB sotto il picco, che
+// cade sulla 4ª armonica) e suonano come note medie: sotto suona anche la corda fisica, filtrata a BODY_FC, che dà
+// fondamentale e prime armoniche; il campione resta attacco e timbro. Dal Re2 (BODY_K) il campione la fondamentale ce l'ha,
+// a livello pari e scordata fino a 0,6 Hz rispetto alla corda: insieme battevano e si cancellavano (da −8 a +10 dB secondo
+// lo strato di velocità). Lì niente corda: una mensola alza i bassi del campione stesso, e svanisce al Mi♭3.
+const BODY_FC = 180, BODY_K = 38, BODY_K1 = 51, BODY_SH = 0.26;
 // la corda fisica dei bassi dura molto più del campione (T60 di coda 40 s contro 8 s di file): col pedale il corpo
 // restava da solo come rombo grave. Dopo BODY_HOLD secondi il suo peso scende con un T60 aggiuntivo di BODY_T60.
 const BODY_HOLD = 1, BODY_T60 = 30;
-const BODY_W = Float32Array.from({ length: KEYS }, (_, k) => 1 - smooth(BODY_K0, BODY_K1, k + LOW));
+const BODY_W = Float32Array.from({ length: KEYS }, (_, k) => k + LOW < BODY_K ? 1 : 0);
+const BODY_S = Float32Array.from({ length: KEYS }, (_, k) => k + LOW < BODY_K ? 0 : BODY_SH * (1 - smooth(BODY_K + 2, BODY_K1, k + LOW)));
 // smorzatore sui campioni: T60 dopo il rilascio del tasto (bassi lenti, acuti rapidi)
 const damperT60 = m => m <= 60 ? 1.2 + (m - 21) * (0.45 - 1.2) / 39 : Math.max(0.2, 0.45 + (m - 60) * (0.25 - 0.45) / 28);
 
@@ -399,9 +402,11 @@ export class PianoEngine {
     const tw = Math.tan(Math.PI * Math.min(S.fc[ci], 0.45 * this.fs) / this.fs);
     const tl = S.tails?.[ci]?.[li];
     for (const o of s.inst) o.kill = true;   // ribattuta: il suono precedente si spegne in fretta
+    const lo = BODY_S[k] * (this.P.body ?? 3);
     s.inst.push({ buf: S.data[ci][li], tl: tl ? tl.d : null, tr: tl ? tl.r / this.fs : 0, pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, kill: false,
       // mensola di 1° ordine a fc: brillantezza dello strato riportata a quella della velocità suonata
-      sh: Math.abs(shelf) > 0.05 ? 10 ** (shelf / 20) - 1 : 0, sa: (1 - tw) / (1 + tw), hl: 0, hr: 0, xl: 0, xr: 0 });
+      sh: Math.abs(shelf) > 0.05 ? 10 ** (shelf / 20) - 1 : 0, sa: (1 - tw) / (1 + tw), hl: 0, hr: 0, xl: 0, xr: 0,
+      lo: lo > 0 ? [0, 1].map(() => new Biquad('lowshelf', BODY_FC, Math.SQRT1_2, this.fs, 1 + lo)) : null });
     // polifonia: oltre il limite si spegne l'istanza più debole (chi è già in coda vale ~30 dB meno)
     let cnt = 0, q = null, qe = Infinity;
     for (const t of this.ks) for (const o of t.inst) { if (o.kill) continue; cnt++; const e = o.g * o.env * (o.pos > SMP_TAIL * this.fs ? 0.03 : 1); if (e < qe) { qe = e; q = o; } }
@@ -418,7 +423,7 @@ export class PianoEngine {
       let e = 0;
       for (const o of s.inst) {
         const buf = o.buf, end = (buf.length >> 1) - 2, mul = o.kill ? this.skill : dk, rate = o.rate, g = o.g;
-        const sh = o.sh, sa = o.sa, h0 = (1 + sa) / 2;
+        const sh = o.sh, sa = o.sa, h0 = (1 + sa) / 2, lo = o.lo;
         const tl = o.tl, tr = o.tr, t0 = SMP_TAIL * fs, tend = tl ? (tl.length >> 1) - 3 : 0;
         let pos = o.pos, env = o.env;
         for (let i = i0; i < i1; i++) {
@@ -437,8 +442,9 @@ export class PianoEngine {
             o.hl = h0 * (a - o.xl) + sa * o.hl; o.xl = a; a += sh * o.hl;
             o.hr = h0 * (b - o.xr) + sa * o.hr; o.xr = b; b += sh * o.hr;
           }
-          SL[i] += a; SR[i] += b;
           const mo = (a + b) * 0.5; sym[i] += mo; ob[i] += mo; e += mo * mo;
+          if (lo) { a = lo[0].tick(a); b = lo[1].tick(b); }
+          SL[i] += a; SR[i] += b;
           env *= mul; pos += rate;
         }
         o.pos = pos; o.env = env;
@@ -582,7 +588,7 @@ export class PianoEngine {
 // Agisce solo sopra il tetto di -1 dBFS: sotto, il segnale passa intatto.
 // Biquad RBJ (usato per la banda laterale dell'ampiezza stereo)
 class Biquad {
-  constructor(type, f, Q, fs) {
+  constructor(type, f, Q, fs, gain = 1) {   // gain (ampiezza): solo per la mensola
     const w = 2 * Math.PI * f / fs, cw = Math.cos(w), al = Math.sin(w) / (2 * Q), a0 = 1 + al;
     const lp = type === 'lowpass';
     const b0 = lp ? (1 - cw) / 2 : (1 + cw) / 2;
@@ -590,6 +596,11 @@ class Biquad {
     const b2 = b0;
     this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0;
     this.a1 = -2 * cw / a0; this.a2 = (1 - al) / a0;
+    if (type === 'lowshelf') {
+      const A = Math.sqrt(gain), p = A + 1, m = A - 1, q = 2 * Math.sqrt(A) * al, d = p + m * cw + q;
+      this.b0 = A * (p - m * cw + q) / d; this.b1 = 2 * A * (m - p * cw) / d; this.b2 = A * (p - m * cw - q) / d;
+      this.a1 = -2 * (m + p * cw) / d; this.a2 = (p + m * cw - q) / d;
+    }
     this.x1 = this.x2 = this.y1 = this.y2 = 0;
   }
   tick(x) {

@@ -8,9 +8,10 @@ Pianoforte a coda simulato nel browser, con due motori (Regolazioni → Sound en
   simpatica sono calcolati dalle corde fisiche, eccitate dai campioni. Otto strati di
   velocità; livello e brillantezza sono interpolati tra gli strati (filtro a mensola
   tarato sui campioni), le note ribattute ruotano tra due o tre strati, mai lo stesso due volte di fila, e variano di poco
-  intonazione e livello. Sotto i campioni gravi suona anche la corda fisica, filtrata sotto
-  180 Hz ("Bass body", default 300%): i campioni Salamander hanno fondamentali deboli e da soli i bassi suonano
-  come note medie. Dopo 1 s il corpo cala con un T60 aggiuntivo di 30 s, altrimenti con il pedale
+  intonazione e livello. Fino al Do♯2 sotto i campioni suona anche la corda fisica, filtrata sotto
+  180 Hz ("Bass body", default 300%): lì i campioni Salamander hanno fondamentali deboli e da soli i bassi suonano
+  come note medie. Dal Re2 la fondamentale nel campione c'è, e la corda, a livello pari e con un'altra fase per ogni strato di
+  velocità, la cancellava: il corpo viene da una mensola a 180 Hz sul campione stesso (+5 dB, nulla dal Mi♭3). Dopo 1 s il corpo cala con un T60 aggiuntivo di 30 s, altrimenti con il pedale
   la corda (coda di 40 s) restava da sola come rombo dopo la fine del campione. L'allargamento stereo agisce solo sul modello fisico (sui campioni, già stereo,
   porterebbe l'immagine in controfase).
 - **Modello fisico**: corde a guida d'onda digitale con martelletto non lineare,

@@ -99,3 +99,25 @@ test('nota ribattuta: mai la stessa registrazione due volte di fila', () => {
     assert.equal(new Set(used).size, kinds, `nota ${k}: strati ${[...new Set(used)]}`);
   }
 });
+
+test('corpo dei bassi: rinforza la fondamentale allo stesso modo qualunque sia la fase del campione', () => {
+  const real = Math.random, sr = 48000, P = { ...DEFAULTS }, design = designAll(P, sr), zero = Array.from({ length: 30 }, () => [0, 0]), k88 = new Array(88).fill(0);
+  const level = (k, ph, body) => {
+    const c = 21 + 3 * Math.min(29, Math.round((k - 21) / 3)), f = 440 * 2 ** ((c - 69) / 12), d = new Int16Array(4 * sr);
+    for (let i = 0; i < 2 * sr; i++) d[2 * i] = d[2 * i + 1] = Math.round(4000 * Math.sin(2 * Math.PI * f * i / sr + ph));
+    const eng = new PianoEngine(sr, { design, params: { hardness: 1, knock: 0, pedNoise: 0, relNoise: 0, symp: 0, velCurve: 1, maxVoices: 8, engine: 'hybrid', body },
+      samples: { noms: [30, 100], lv: zero, br: zero, fc: new Array(30).fill(1500), tune: k88, kdb: k88, data: Array.from({ length: 30 }, () => [d, d]) } });
+    eng.push([{ t: 0, type: 'on', k, v: 70 }]);
+    let e = 0;
+    for (let b = 0; b < Math.ceil(1.5 * sr / B); b++) { const L = new Float32Array(B), R = new Float32Array(B); eng.render(L, R, b * B); for (const x of L) e += x * x; }
+    return 10 * Math.log10(e);
+  };
+  try {
+    Math.random = () => 0.5;
+    for (const [k, lo, hi] of [[38, 4, 5.5], [43, 3, 5], [48, 0.5, 2], [60, 0, 0.01]]) {
+      const up = [0, 1.6, 3.1, 4.7].map(ph => level(k, ph, 3) - level(k, ph, 0));
+      assert.ok(Math.max(...up) - Math.min(...up) < 0.3, `nota ${k}: dipende dalla fase, ${up.map(x => x.toFixed(1))}`);
+      for (const x of up) assert.ok(x >= lo - 1e-6 && x <= hi, `nota ${k}: ${x.toFixed(2)} dB`);
+    }
+  } finally { Math.random = real; }
+});
