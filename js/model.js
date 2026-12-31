@@ -49,6 +49,7 @@ export const DEFAULTS = {
   body: 3.0,      // motore ibrido: corpo dei bassi dalla corda fisica (passa-basso 180 Hz, Do1-Mi2 pieno, nullo da Sol3);
                   // fondamentale di Re♭2: −33 dB senza, −10 a 2, −4 a 4 (video −1); 3 scelto all'ascolto
   velGain: 1.0,   // amplificazione delle velocità del file (moltiplicatore)
+  express: 0.6,   // interpretazione dei brani piatti (express.js): 0 = come sono scritti
   autoPedal: 1,   // pedale di sostenuto automatico quando il file non ne contiene i dati
   soundboard: 0.85,
   reverb: 0.25,   // default del motore ibrido (scelto all'ascolto); il fisico ha il suo, vedi ENGINE_REVERB

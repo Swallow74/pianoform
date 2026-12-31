@@ -82,3 +82,37 @@ test('legatura su tre note: un solo attacco, durata intera; battute e movimenti'
   assert.equal(s.keys[0].fifths, -3);
   assert.deepEqual(s.grid.slice(0, 5).map(b => [b.t, b.bar, b.beat]), [[0, 0, 2], [1, 1, 0], [2, 1, 1], [3, 1, 2], [4, 2, 0]], 'levare contato dalla fine');
 });
+
+// segni d'espressione, nella struttura vera di MusicXML (<direction-type>, <notations>)
+const page = (body) => parseMusicXml(`<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1"><measure number="1">
+  <attributes><divisions>2</divisions><time><beats>4</beats><beat-type>4</beat-type></time></attributes>
+  <direction><sound tempo="60"/></direction>${body}</measure></part></score-partwise>`);
+const nota = (step, d = 2, x = '', attr = '') => `<note${attr}><pitch><step>${step}</step><octave>4</octave></pitch>${d ? `<duration>${d}</duration>` : ''}<voice>1</voice>${x}</note>`;
+const segno = (x, staff = '') => `<direction><direction-type>${x}</direction-type>${staff}</direction>`;
+const art = (x) => `<notations><articulations><${x}/></articulations></notations>`;
+
+test('dinamiche: segni, forcella, sforzato, accento, velocità propria', () => {
+  const s = page(segno('<dynamics><p/></dynamics>') + nota('C') + segno('<wedge type="crescendo"/>') + nota('D') + nota('E') + segno('<wedge type="stop"/>') + segno('<dynamics><f/></dynamics>') + nota('F'));
+  assert.deepEqual(s.notes.map(n => n.v), [58, 58, 79, 100]);
+  assert.equal(s.score.marked, true);
+  const t = page(nota('C') + segno('<dynamics><sfz/></dynamics>') + nota('D') + nota('E', 2, art('accent')) + nota('F', 2, '', ' dynamics="50"'));
+  assert.deepEqual(t.notes.map(n => n.v), [84, 102, 96, 45]);
+  assert.equal(page(nota('C')).score.marked, false);
+});
+
+test('dinamica nella sua posizione anche se scritta prima delle note dell\'altro rigo', () => {
+  const s = page(nota('C', 4, '<staff>1</staff>') + segno('<dynamics><ff/></dynamics>') + nota('D', 4, '<staff>1</staff>') + '<backup><duration>8</duration></backup>' +
+    nota('E', 4, '<staff>2</staff>') + nota('F', 4, '<staff>2</staff>'));
+  assert.deepEqual(s.notes.map(n => n.v), [84, 84, 114, 114]);
+});
+
+test('staccato, corona e acciaccature', () => {
+  const s = page(nota('C', 2, art('staccato')) + nota('D') + nota('E', 0, '<grace/>') + nota('F') + nota('G', 2, '<notations><fermata/></notations>'));
+  const [C, D, E, F, G] = s.notes;
+  assert.ok(Math.abs(C.end - 0.5) < 1e-6 && C.short && C.quarters === 1, 'metà durata, ma scritta come un quarto');
+  assert.ok(E.grace === 1 && Math.abs(E.start - 1.91) < 1e-6 && Math.abs(E.end - 2) < 0.01, `acciaccatura prima del battito: ${E.start}`);
+  assert.ok(Math.abs(F.start - 2) < 1e-6 && Math.abs(D.start - 1) < 1e-6, 'le altre note non si spostano');
+  assert.ok(Math.abs(G.end - G.start - 1.75) < 1e-6 && G.quarters === 1, 'corona: 75% in più');
+  const t = page(nota('E', 0, '<grace/>') + nota('F'));
+  assert.ok(t.notes[0].start === 0 && Math.abs(t.notes[1].start - 0.09) < 1e-6, 'all\'inizio del brano non si va sotto zero');
+});

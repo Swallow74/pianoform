@@ -11,6 +11,7 @@ export const SLIDERS = [
     ['velCurve', 'Velocity curve', 0.5, 1.8, 0.01, v => v.toFixed(2)],
     ['body', 'Bass body (hybrid)', 1, 10, 0.1, pct],
     ['velGain', 'File velocity', 0.5, 2.5, 0.05, v => '×' + v.toFixed(2)],
+    ['express', 'Expression', 0, 1, 0.01, v => v < 0.005 ? 'off' : pct(v) + ' (flat pieces only)'],
     ['autoPedal', 'Auto sustain', 0, 1, 1, v => v ? 'on (if the file has none)' : 'off'],
     ['knock', 'Mechanical noise', 0, 1.5, 0.01, pct],
     ['pedNoise', 'Pedal noise', 0, 2, 0.05, noise],
@@ -65,7 +66,7 @@ export function cleanSetup(o) {
 }
 
 // Voci che non fanno parte del timbro: un preset non le tocca e non contano nel riconoscerlo.
-export const PERSONAL = ['volume', 'maxVoices', 'velGain', 'velFixed', 'velLo', 'velHi', 'velCurve', 'autoPedal', 'loud', 'prefV'];
+export const PERSONAL = ['volume', 'maxVoices', 'velGain', 'velFixed', 'velLo', 'velHi', 'velCurve', 'autoPedal', 'express', 'loud', 'prefV'];
 const SOUND = Object.keys(DEFAULTS).filter(k => !PERSONAL.includes(k));
 
 // nome del preset uguale alla configurazione corrente, o '' se è stata ritoccata

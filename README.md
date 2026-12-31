@@ -49,9 +49,10 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/audio.js` | grafo: corde → tre tavole misurate + diretto → sala → master → limitatore |
 | `js/halls.js` | quattro sale calcolate × quattro posti (Settings → Room → Hall): sorgenti immagine per le prime riflessioni, coda dalla teoria statistica (Eyring, Barron); rapporto diretto/riverbero dato dal calcolo. Default: la sala semplice di `audio.js` |
 | `js/midi.js` | parser MIDI (formato 0/1/2), normalizzazione delle velocità e scrittore SMF per l'export delle esecuzioni |
-| `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi e dinamiche |
+| `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi, dinamiche e forcelle, sforzati, accenti, staccato, acciaccature e corone |
 | `js/score.js` | spartito scorrevole: `engrave()` decide righi, alterazioni (valide fino alla stanghetta), accordi e travature; `ScoreView` disegna chiavi, armatura, battute e note attive in colore; clic = vai lì |
 | `js/beats.js` | griglia delle battute (`song.grid`: istante, battuta, movimento), da MIDI metrici e MusicXML; usata da spartito, metronomo, battuta a vuoto e contatore |
+| `js/express.js` | interpretazione dei brani piatti ("Expression"): melodia, frasi, dinamica, articolazione, tempo. Le note tengono i valori scritti (`s0`, `e0`, `v0`) accanto a quelli suonati (`start`, `end`, `v`, `lag`) |
 | `js/setup.js` | cursori del suono con i loro limiti, pulizia delle configurazioni salvate o ricevute, preset, collegamento condivisibile |
 | `js/renderer3d.js` | vista 3D three.js: cassa in lacca nera o vetro (Regolazioni → View → Finish), telaio in ghisa con fori e barre, caviglie, corde cilindriche deformate nel vertex shader (vibrazione e impulso che le percorre), onde sulla tavola, smorzatori, tasti e pedali 3D, ombre, riflessi da studio, bloom; tasto destro ruota, rotella avvicina, doppio clic ripristina |
 | `js/renderer.js` | vista 2D su canvas, usata solo se WebGL non è disponibile |
@@ -98,6 +99,24 @@ secco e scollegato. In quel caso il pedale viene ricavato dalle note: scende
 all'attacco e risale poco dopo l'ultima nota. Si disattiva dal cursore
 "Sostenuto automatico" (Regolazioni → Suono); sui file che hanno già i dati del
 pedale non viene mai applicato.
+
+## Interpretazione
+
+Quasi tutta la libreria è scritta a velocità unica e a tempo di metronomo. **Expression** (Regolazioni → Sound, default
+60%) dà a questi brani, e solo a questi, quello che ci metterebbe un pianista. `js/express.js`, nell'ordine:
+
+1. **Analisi**: la melodia è la nota più acuta di ogni attacco, se non riempie sotto una nota tenuta; le frasi si tagliano
+   dove la melodia respira (nota lunga, pausa, inizio di battuta) cercando lunghezze regolari.
+2. **Dinamica**: arco della frase, melodia sopra il resto, note acute e tempi forti un po' più in evidenza. Si somma alle
+   dinamiche scritte. Ampiezze tarate sulle esecuzioni registrate della libreria.
+3. **Articolazione**: melodia legata, note ribattute staccate, respiro a fine frase. Staccato e pause scritti restano.
+4. **Tempo**: la frase scorre al centro e rallenta alla fine, il brano rallenta sulle ultime due battute; note, pedale e
+   battute si spostano insieme. In un accordo la melodia parte per prima, il resto la segue di 5-15 ms.
+
+Un brano è "piatto" se ha le battute e se quasi ogni nota ha la velocità della precedente nella sua traccia: esecuzioni
+registrate e registrazioni proprie restano intatte. Se il file cambia già tempo spesso, il punto 4 si salta; si salta anche
+in modalità Aspetta e col metronomo. Niente numeri casuali: stesso brano, stessa esecuzione, anche nell'export WAV.
+Lo spartito si impagina sempre sui valori scritti.
 
 ## Suonare
 

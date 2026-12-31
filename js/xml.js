@@ -2,14 +2,18 @@
 // Mini-tokenizzatore XML autonomo (niente DOMParser): funziona sia nel browser sia in
 // node, così i test girano senza dipendenze. Supporta: divisions anche in corso d'opera,
 // battute, righi/voci, accordi (<chord/>), legature (<tie>), pause, backup/forward,
-// note di grazia (ignorate), <sound tempo>, <dynamics> come velocità di default quando
-// il file non contiene <velocity>, <transpose> cromatico, <part-name>.
+// acciaccature, <sound tempo>, <transpose> cromatico, <part-name>. Segni d'espressione:
+// dinamiche e forcelle (o la velocità propria della nota, se c'è), sforzati, accenti, staccato, corone.
 
 import { finalize } from './midi.js?v=64';
 import { gridOf } from './beats.js?v=1';
 
 const PC = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
-const DYN = { pianississimo: 24, pianissimo: 32, 'ppp': 32, pp: 44, p: 58, mp: 70, mf: 84, f: 100, 'sfz': 106, ff: 114, fff: 124, 'forte-piano': 80 };
+const DYN = { pppp: 24, ppp: 32, pp: 44, p: 58, mp: 70, mf: 84, f: 100, ff: 114, fff: 124, ffff: 127 };
+const SFORZ = new Set(['sf', 'sfz', 'sffz', 'fz', 'rf', 'rfz']);      // valgono per un solo attacco
+const SHORT = { staccato: 0.5, staccatissimo: 0.3, spiccato: 0.3 };  // quota di durata che resta
+const GRACE = 0.09;                                                  // secondi di un'acciaccatura
+const vel = (v) => Math.max(1, Math.min(127, Math.round(v)));
 
 // ---------- tokenizzatore XML minimale ----------
 function decodeEnt(s) {
@@ -87,6 +91,27 @@ export async function unzipMxl(buf) {
   return text;
 }
 
+// Livello scritto in ogni punto di un rigo. marks: [{q, v, staff}] (staff 0 = tutta la parte); wedges: [{q0, q1, dir, staff}].
+// Un segno vale per tutta la parte, a meno che l'altro rigo ne abbia uno suo nello stesso punto.
+function dynamicsOf(marks, wedges, staff) {
+  const mine = (list, q) => list.filter(m => !m.staff || m.staff === staff || !list.some(o => o.staff === staff && o[q] === m[q]));
+  const pts = mine(marks, 'q').sort((a, b) => a.q - b.q);
+  const at = (q) => {
+    let m = null;
+    for (const p of pts) { if (p.q > q + 1e-6) break; m = p; }
+    return !m ? DYN.mf : m.to == null ? m.v : m.v + (m.to - m.v) * Math.min(1, (q - m.q) / (m.q1 - m.q));
+  };
+  for (const w of mine(wedges, 'q0').sort((a, b) => a.q0 - b.q0)) {
+    if (w.q1 <= w.q0) continue;
+    const v = at(w.q0), next = pts.find(p => p.q >= w.q1 - 0.01 && p.q <= w.q1 + 1);   // la forcella porta al segno che la segue
+    const to = next && Math.sign(next.v - v) === w.dir ? next.v : Math.max(DYN.ppp, Math.min(DYN.fff, v + 16 * w.dir));
+    pts.push({ q: w.q0, v, to, q1: w.q1 });
+    if (!next) pts.push({ q: w.q1, v: to });
+    pts.sort((a, b) => a.q - b.q);
+  }
+  return at;
+}
+
 // ---------- partwise → song ----------
 export function parseMusicXml(text) {
   const root = parseXML(text);
@@ -106,12 +131,25 @@ export function parseMusicXml(text) {
   const qnotes = [];                 // {q0,q1,midi,v,tr,staff,acc,ti}
   const tempos = [{ q: 0, bpm: 120 }];
   const trackDefs = [], bars = [], keySig = [];
+  const holds = [];                  // corone: {q0, q1}
+  let marked = false;                // il file ha dinamiche scritte
 
   kids(root, 'part').forEach((pe, pi) => {
-    let num4 = 4, den4 = 4, divisions = 1, transpose = 0, dynV = 84, staves = 1, maxStaffSeen = 1;
+    let num4 = 4, den4 = 4, divisions = 1, transpose = 0, staves = 1, maxStaffSeen = 1;
     const measures = kids(pe, 'measure');
     let base = 0;                     // quarter assoluti all'inizio della battuta
     const open = new Map();           // chiave rigo*256+midi → nota da legare
+    const first = qnotes.length, marks = [], wedges = [], wOpen = new Map(), sforz = [];
+    const graces = new Map(), lastOn = new Map();                      // per voce: acciaccature in attesa della nota, ultimo attacco
+    const pitchOf = (e) => {
+      const p = tag(e, 'pitch');
+      if (!p) return null;
+      const alt = Math.round(num(tag(p, 'alter'), 0));
+      let midi = (Math.round(num(tag(p, 'octave'), 4)) + 1) * 12 + PC[txt(tag(p, 'step'))] + alt + transpose;
+      while (midi < 21) midi += 12;
+      while (midi > 108) midi -= 12;
+      return { midi, alt: transpose % 12 ? undefined : Math.max(-2, Math.min(2, alt)) };   // strumento traspositore: grafia da ricalcolare
+    };
     for (const me of measures) {
       let pos = 0, chordAt = 0, len = 0;
       for (const e of kids(me)) {
@@ -124,8 +162,19 @@ export function parseMusicXml(text) {
           const tr = tag(e, 'transpose');
           if (tr && tag(tr, 'chromatic') != null) transpose = num(tag(tr, 'chromatic'), 0);
         } else if (e.t === 'direction') {
-          const dyn = tag(e, 'dynamics');
-          if (dyn) for (const el of dyn.c) if (typeof el === 'object' && DYN[el.t] != null) dynV = DYN[el.t];
+          const q = base + pos, on = num(tag(e, 'staff'), 0);
+          for (const dt of kids(e, 'direction-type')) {
+            for (const { t } of kids(dt, 'dynamics').flatMap(d => kids(d))) {
+              if (SFORZ.has(t)) sforz.push({ q, staff: on });
+              else if (t === 'fp' || t === 'sfp') marks.push({ q, v: DYN.f, staff: on }, { q: q + 0.01, v: DYN.p, staff: on });
+              else if (DYN[t]) marks.push({ q, v: DYN[t], staff: on });
+            }
+            for (const w of kids(dt, 'wedge')) {
+              const id = w.a.number ?? '1', dir = { crescendo: 1, diminuendo: -1 }[w.a.type], o = wOpen.get(id);
+              if (dir) wOpen.set(id, { q0: q, dir, staff: on });
+              else if (w.a.type === 'stop' && o) { wedges.push({ ...o, q1: q }); wOpen.delete(id); }
+            }
+          }
           const snd = tag(e, 'sound');
           if (snd && snd.a.tempo) tempos.push({ q: base + pos, bpm: +snd.a.tempo });
         } else if (e.t === 'sound' && e.a.tempo) tempos.push({ q: base + pos, bpm: +e.a.tempo });
@@ -133,7 +182,12 @@ export function parseMusicXml(text) {
         else if (e.t === 'forward') pos += num(tag(e, 'duration')) / divisions;
         else if (e.t === 'note') {
           const isChord = !!tag(e, 'chord');
-          if (tag(e, 'grace')) continue;
+          const voice = txt(tag(e, 'voice')), signs = kids(e, 'notations'), arts = signs.flatMap(x => kids(x, 'articulations')).flatMap(x => kids(x)).map(x => x.t);
+          if (tag(e, 'grace')) {
+            const p = pitchOf(e), g = graces.get(voice) ?? graces.set(voice, []).get(voice);
+            if (p) { if (isChord && g.length) g[g.length - 1].push(p); else g.push([p]); }
+            continue;
+          }
           const rest = !!tag(e, 'rest');
           const d = num(tag(e, 'duration'), divisions / 4) / divisions;
           const staff = Math.max(1, num(tag(e, 'staff'), 1));
@@ -141,16 +195,18 @@ export function parseMusicXml(text) {
           const start = isChord ? chordAt : base + pos;
           if (!isChord) { chordAt = base + pos; pos += d; len = Math.max(len, pos); }
           const end = (isChord ? base + pos : start + d);
+          if (end > start && signs.some(x => tag(x, 'fermata'))) holds.push({ q0: start, q1: end });
+          if (!isChord) {
+            const g = graces.get(voice) ?? [];                         // prima del battito, subito prima della nota
+            g.forEach((ch, i) => { for (const p of ch) qnotes.push({ ...p, q0: start, q1: start, tr: pi, staff, grace: g.length - i, of: g.length, prev: lastOn.get(voice) }); });
+            graces.delete(voice); lastOn.set(voice, start);
+          }
           if (rest) continue;
-          const p = tag(e, 'pitch');
+          const p = pitchOf(e);
           if (!p) continue;
-          const step = txt(tag(p, 'step'));
-          const alt = Math.round(num(tag(p, 'alter'), 0));
-          const oct = Math.round(num(tag(p, 'octave'), 4));
-          let midi = (oct + 1) * 12 + PC[step] + alt + transpose;
-          while (midi < 21) midi += 12;
-          while (midi > 108) midi -= 12;
-          const v = tag(e, 'velocity') != null ? Math.max(1, Math.min(127, Math.round(num(tag(e, 'velocity'), 84)))) : dynV;
+          const { midi, alt } = p;
+          // velocità propria della nota: percentuale di 90 (MusicXML), altrimenti decide la dinamica scritta
+          const own = tag(e, 'velocity') != null ? num(tag(e, 'velocity'), 84) : e.a.dynamics != null ? 0.9 * parseFloat(e.a.dynamics) : NaN;
           const key = staff * 256 + midi;
           const tieEnds = kids(e, 'tie').some(t => t.a.type === 'stop' || t.a.type === 'both');
           const tieStarts = kids(e, 'tie').some(t => t.a.type === 'start' || t.a.type === 'both');
@@ -162,7 +218,9 @@ export function parseMusicXml(text) {
             if (tieStarts) open.set(key, n);
             continue;
           }
-          const n = { q0: start, q1: end, midi, v, tr: pi, staff, alt: transpose % 12 ? undefined : Math.max(-2, Math.min(2, alt)) };   // strumento traspositore: grafia da ricalcolare
+          const n = { q0: start, q1: end, midi, own, tr: pi, staff, alt,
+            accent: arts.includes('strong-accent') ? 18 : arts.includes('accent') ? 12 : 0,
+            short: tieStarts ? undefined : SHORT[arts.find(a => SHORT[a])] };
           qnotes.push(n);
           if (tieStarts) open.set(key, n);
         }
@@ -171,12 +229,19 @@ export function parseMusicXml(text) {
       if (!pi && len > 0) bars.push({ q: base, len, num: num4, den: den4, no: parseInt(me.a.number) || (me.a.number === '0' ? 0 : bars.length + 1) });
       base += len;
     }
+    const level = new Map();
+    for (const n of qnotes.slice(first)) {
+      if (!level.has(n.staff)) level.set(n.staff, dynamicsOf(marks, wedges, n.staff));
+      const hit = !n.grace && sforz.some(s => Math.abs(s.q - n.q0) < 1e-3 && (!s.staff || s.staff === n.staff)) ? 18 : 0;
+      n.v = vel((n.own > 0 ? n.own : level.get(n.staff)(n.q0)) + Math.max(hit, n.accent || 0) - (n.grace ? 8 : 0));
+    }
+    marked ||= marks.length + wedges.length > 0;
     trackDefs.push({ pi, staves: maxStaffSeen, name: partNames.get(pe.a.id) || names.get(pe.a.idRef) || (kids(pl, 'score-part').length > 1 ? `Part ${pi + 1}` : 'Piano') });
   });
 
   // mappa dei tempi quarter → secondi
   tempos.sort((a, b) => a.q - b.q);
-  const secAt = (q) => {
+  const plainAt = (q) => {
     let t = 0, lastQ = 0, bpm = 120;
     for (const tp of tempos) {
       if (tp.q >= q) break;
@@ -184,6 +249,17 @@ export function parseMusicXml(text) {
     }
     return t + (q - lastQ) * 60 / bpm;
   };
+  // corona: l'ultima nota che la porta dura il 75% in più (al massimo 1,5 s); se più voci ce l'hanno insieme conta una volta
+  const longer = [];
+  for (const h of holds.sort((a, b) => a.q1 - b.q1 || b.q0 - a.q0)) {
+    if (longer.length && h.q0 < longer[longer.length - 1].q1 - 1e-6) continue;
+    longer.push({ ...h, x: Math.min(1.5, 0.75 * (plainAt(h.q1) - plainAt(h.q0))) });
+  }
+  let lead = 0;                      // acciaccature sulla prima nota: il brano comincia un attimo dopo
+  const secAt = (q) => longer.reduce((t, h) => q > h.q0 ? t + h.x * Math.min(1, (q - h.q0) / (h.q1 - h.q0)) : t, plainAt(q) + lead);
+  // un'acciaccatura non occupa più di metà del tempo dall'attacco precedente
+  const graceLen = (n) => Math.min(GRACE, n.prev == null ? GRACE : 0.5 * (secAt(n.q0) - secAt(n.prev)) / n.of);
+  for (const n of qnotes) if (n.grace) lead = Math.max(lead, lead - (secAt(n.q0) - n.grace * graceLen(n)));
 
   // tracce: una per rigo quando la parte ne ha due (mano destra / sinistra)
   const tracks = [];
@@ -200,11 +276,20 @@ export function parseMusicXml(text) {
   for (const n of qnotes) {
     const staff = trackDefs[n.tr].staves > 1 ? Math.max(1, Math.min(2, n.staff)) : 1;
     const ti = trOf.get(n.tr + ':' + staff);
-    notes.push({ k: n.midi, v: n.v, start: secAt(n.q0), end: Math.max(secAt(n.q0) + 0.05, secAt(n.q1)), tr: ti, ch: staff - 1, staff, alt: n.alt });
+    const note = { k: n.midi, v: n.v, start: secAt(n.q0), tr: ti, ch: staff - 1, staff, alt: n.alt };
+    if (n.grace) {
+      const d = graceLen(n);
+      Object.assign(note, { start: note.start - n.grace * d, end: note.start - (n.grace - 1) * d, grace: n.grace });
+    } else {
+      note.quarters = n.q1 - n.q0;                                     // durata scritta, per lo spartito
+      note.end = Math.max(note.start + 0.05, note.start + (secAt(n.q1) - note.start) * (n.short ?? 1));
+      if (n.short) note.short = true;
+    }
+    notes.push(note);
   }
   const song = finalize(notes, [], tracks, 0, keySig.map(k => ({ t: secAt(k.q), fifths: k.fifths })));
   if (bars.length) song.grid = gridOf(bars, secAt);
-  song.score = { staves: trackDefs.some(t => t.staves > 1) ? 2 : 1, title: title || null, composer: composer ? txt(composer) : null };
+  song.score = { staves: trackDefs.some(t => t.staves > 1) ? 2 : 1, title: title || null, composer: composer ? txt(composer) : null, marked };
   song.raw = [];
   return song;
 }

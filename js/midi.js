@@ -134,17 +134,18 @@ const keySigs = (notes, keys = []) => keys.some(k => k.fifths) ? keys : [{ t: 0,
 // Scrive n.alt (-2…2); le note che ce l'hanno già (MusicXML) restano come sono. Note ordinate per inizio.
 export function spell(notes, keys = []) {
   keys = keySigs(notes, keys);
+  const at = (n) => n.s0 ?? n.start;                                     // sul tempo scritto, come le armature
   const near = (k, c) => { const q = 7 * (k % 12); return q + 12 * Math.round((c - q) / 12); };
   let ki = 0;
   const centre = notes.map((n) => {
-    while (ki + 1 < keys.length && keys[ki + 1].t <= n.start + 0.01) ki++;
+    while (ki + 1 < keys.length && keys[ki + 1].t <= at(n) + 0.01) ki++;
     return keys[ki].fifths + 2.2;
   });
   const first = notes.map((n, i) => near(n.k, centre[i]));
   let a = 0, b = 0, sum = 0;                                            // finestra: da 1,5 s prima a 1 s dopo
   notes.forEach((n, i) => {
-    while (b < notes.length && notes[b].start <= n.start + 1) sum += first[b++];
-    while (notes[a].start < n.start - 1.5) sum -= first[a++];
+    while (b < notes.length && at(notes[b]) <= at(n) + 1) sum += first[b++];
+    while (at(notes[a]) < at(n) - 1.5) sum -= first[a++];
     if (n.alt !== undefined) return;
     const around = b - a > 1 ? (sum - first[i]) / (b - a - 1) : centre[i];   // le altre note, non sé stessa
     n.alt = Math.floor((near(n.k, 0.2 * centre[i] + 0.8 * around) + 1) / 7);
@@ -169,6 +170,7 @@ export function finalize(notes, controls, tracks, format = 1, keys) {
   for (const n of notes) {
     const t = tracks[idx.get(n.tr)];
     n.ti = idx.get(n.tr); t.count++;
+    n.s0 = n.start; n.e0 = n.end; n.v0 = n.v; n.lag = 0;   // valori scritti: express.js cambia quelli suonati
     maxDur = Math.max(maxDur, n.end - n.start);
     duration = Math.max(duration, n.end);
   }

@@ -5,6 +5,7 @@ import { HALLS, hallInfo } from './halls.js?v=1';
 import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress } from './audio.js?v=67';
 import { parseMidi, autoPedal, writeMidi, transposeSong } from './midi.js?v=64';
 import { parseMusicXml, unzipMxl } from './xml.js?v=65';
+import { express, toPlayed, toWritten } from './express.js?v=1';
 import { bachPrelude } from './demo.js?v=60';
 import { PianoView } from './renderer.js?v=61';
 import { KeysView } from './keys.js?v=3';
@@ -306,7 +307,7 @@ function schedule() {
     if (wait) { if (startHold(hz)) break; continue; }
     const n = N[pl.ni++];
     if (!song.tracks[n.ti].on) continue;
-    out.push({ t: ctxTime(n.start), type: 'on', k: n.k, v: velOf(n) });
+    out.push({ t: ctxTime(n.start) + n.lag, type: 'on', k: n.k, v: velOf(n) });
     pl.pending.push({ s: n.end, k: n.k });
   }
   while (pl.ci < C.length && C[pl.ci].t < hz) {
@@ -634,14 +635,16 @@ function rebuildAudio() {
   toast(UI.lat === 'balanced' ? 'Audio latency: balanced — better for streaming and weak devices' : 'Audio latency: low — best for playing');
 }
 
-let tDesign = 0, tRoom = 0;
+let tDesign = 0, tRoom = 0, tExpress = 0;
 function paramChanged(k) {
   save();
   if (k === 'autoPedal' && song) {
     const n = applyAutoPedal(song);
+    applyExpression(song);
     toast(n ? `Auto sustain on (${n} events)` : 'Auto sustain off');
     seek(scoreNow(), false);   // riparte dal punto attuale con i nuovi pedali
   }
+  if (k === 'express') { clearTimeout(tExpress); tExpress = setTimeout(() => { if (!reExpress() && P.express) toast('This piece already has its own dynamics: Expression leaves it as it is', 3500); }, 150); }
   if (!G) return;
   if (DESIGN_KEYS.includes(k)) {
     clearTimeout(tDesign);
@@ -727,7 +730,7 @@ async function exportWav() {
     const events = [];
     for (const n of song.notes) {
       if (!song.tracks[n.ti].on) continue;
-      events.push({ t: 0.2 + n.start / pl.rate, type: 'on', k: n.k, v: velOf(n) }, { t: 0.2 + n.end / pl.rate, type: 'off', k: n.k });
+      events.push({ t: 0.2 + n.start / pl.rate + n.lag, type: 'on', k: n.k, v: velOf(n) }, { t: 0.2 + n.end / pl.rate, type: 'off', k: n.k });
     }
     for (const c of song.controls) events.push({ t: 0.2 + c.t / pl.rate, type: 'cc', cc: c.cc, v: c.v });
     await Promise.race([buildGraph(off, P, { events }), cancelled]);
@@ -783,12 +786,12 @@ async function loadFile(file, opts = {}) {
     // se la mediana è bassa si amplifica, conservando le differenze relative.
     if (!velGainUser && s.notes.length > 4) {
       const vs = s.notes.map((n) => n.v).sort((a, b) => a - b), med = vs[vs.length >> 1];
-      const g = med < 70 && !s.asIs ? Math.round(Math.min(2.2, Math.max(1, 70 / med)) * 100) / 100 : 1;
+      const g = med < 70 && !s.asIs && !s.score?.marked ? Math.round(Math.min(2.2, Math.max(1, 70 / med)) * 100) / 100 : 1;
       if (g !== P.velGain) { P.velGain = g; syncSliders(); }
       if (g > 1) toast(`Low file velocities (average ${med}): gain ×${g.toFixed(2)}`);
     }
-    const auto = applyAutoPedal(s);
-    if (auto) toast(`Auto sustain: the file has no pedal data (${auto} events generated)`);
+    const added = [applyAutoPedal(s) && 'sustain pedal', applyExpression(s) && 'expression'].filter(Boolean);
+    if (added.length) toast(`Added ${added.join(' and ')} (Settings → Sound)`);
     song = s;
     songFile = file.name; songLib = opts.lib ?? null;
     setTranspose(0, false);
@@ -915,7 +918,7 @@ function applyShared(o) {
   const fin = Number.isFinite;
   if (fin(o.tr)) setTranspose(Math.max(-12, Math.min(12, Math.round(o.tr))));
   if (fin(o.rate)) setTempo(o.rate);
-  if (Array.isArray(o.ab) && fin(o.ab[0]) && fin(o.ab[1]) && o.ab[0] >= 0 && o.ab[0] < o.ab[1] && o.ab[1] <= song.duration) { [ab.a, ab.b] = o.ab; loopMode = 2; seek(ab.a, false); refreshAB(); }
+  if (Array.isArray(o.ab) && fin(o.ab[0]) && fin(o.ab[1]) && o.ab[0] >= 0 && o.ab[0] < o.ab[1] && o.ab[1] <= song.duration) { [ab.a, ab.b] = o.ab.map(t => toPlayed(song, t)); loopMode = 2; seek(ab.a, false); refreshAB(); }
 }
 
 let libRenderQ = 0;
@@ -997,13 +1000,27 @@ async function renderRecent() {
 }
 $('#btnRecentClear').onclick = () => recentTx('readwrite', (st) => st.clear()).then(() => toast('Recent list cleared')).catch(() => {});
 
-// Applica il pedale di sostenuto automatico quando il file non ne contiene i dati
+// Interpretazione dei brani piatti (express.js). Aspetta e metronomo vogliono il tempo scritto.
+const applyExpression = (s) => express(s, P.express, !UI.wait && !metro.on);
+// La riapplica al brano aperto restando nello stesso punto della musica; false se il brano è già espressivo di suo.
+function reExpress() {
+  if (!song.plain) return false;
+  const old = [scoreNow(), ab.a, ab.b].map(t => t == null ? null : toWritten(song, t));
+  applyExpression(song);
+  const [t, a, b] = old.map(t => t == null ? null : toPlayed(song, t));
+  ab.a = a; ab.b = b;
+  score.setSong(song); refreshAB(); songMeta();
+  seek(t);
+  return true;
+}
+
+// Applica il pedale di sostenuto automatico quando il file non ne contiene i dati (sul tempo scritto: poi lo sposta express)
 function applyAutoPedal(s) {
-  const raw = s.raw || s.controls;
+  const raw = s.raw || s.controls0 || s.controls;
   const haPedale = s.asIs || raw.some((c) => c.cc === 64);
-  if (haPedale || !(P.autoPedal ?? 1) || s.notes.length < 4) { s.controls = raw.slice(); return 0; }
-  const evs = autoPedal(s.notes);
-  s.controls = [...raw, ...evs].sort((a, b) => a.t - b.t);
+  if (haPedale || !(P.autoPedal ?? 1) || s.notes.length < 4) { s.controls0 = raw.slice(); return 0; }
+  const evs = autoPedal(s.notes.filter((n) => !n.short && !n.grace).map((n) => ({ start: n.s0, end: n.e0 })));   // lo staccato non chiama il pedale
+  s.controls0 = [...raw, ...evs].sort((a, b) => a.t - b.t);
   return evs.length;
 }
 
@@ -1021,12 +1038,15 @@ function fitSongTitle() {
   }
 }
 
-function refreshSong() {
-  $('#songTitle').textContent = songName;
-  $('#songTitle').title = songLib ? songName : songFile || songName;   // i nomi dei file della libreria sono grezzi
+function songMeta() {
   const notes = `${song.notes.length} note${song.notes.length === 1 ? '' : 's'}`;
   const tracks = `${song.tracks.length} track${song.tracks.length === 1 ? '' : 's'}`;
   $('#songMeta').textContent = `${notes} · ${tracks} · ${fmt(song.duration)}`;
+}
+function refreshSong() {
+  $('#songTitle').textContent = songName;
+  $('#songTitle').title = songLib ? songName : songFile || songName;   // i nomi dei file della libreria sono grezzi
+  songMeta();
   requestAnimationFrame(fitSongTitle);
   $('#tDur').textContent = fmt(song.duration / pl.rate);
   score.setSong(song);
@@ -1217,11 +1237,12 @@ function hallUi() {
 }
 // sostituisce l'intera configurazione (preset, reset, confronto A/B) e la applica al motore
 function setAll(np) {
-  const oldAuto = P.autoPedal ?? 1;
+  const oldAuto = P.autoPedal ?? 1, oldEx = P.express;
   P = { ...np, prefV: P.prefV };
   syncSliders();
   for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, ...ROOM_KEYS]) paramChanged(k);
   if ((P.autoPedal ?? 1) !== oldAuto) paramChanged('autoPedal');
+  if (P.express !== oldEx) paramChanged('express');
   syncPreset();
 }
 function syncSliders() {
@@ -1360,6 +1381,7 @@ $('#btnMetro').onclick = async () => {
   $('#btnMetro').setAttribute('aria-pressed', metro.on);
   $('.tp').classList.toggle('metro', metro.on);
   if (metro.on) await ensureAudio(); else metroReset();
+  reExpress();
   toast(!metro.on ? 'Metronome off' : song.grid ? 'Metronome: follows the bars of the piece' : `Metronome: ${metro.bpm} bpm, accent on beat 1`);
 };
 $('#metroBpm').value = metro.bpm;
@@ -1376,6 +1398,7 @@ $('#btnWait').onclick = () => {
   UI.wait = !UI.wait; saveUi();
   if (!UI.wait && pl.hold) { pl.hold = false; pl.ctxAt = G ? G.ctx.currentTime : 0; }   // riparte subito
   if (UI.wait) pl.waitTip = false;
+  reExpress();
   refreshWait();
   toast(UI.wait ? 'Wait mode: the piece stops and waits for your notes' : 'Wait mode off');
 };
@@ -1392,12 +1415,12 @@ $('#btnBufMid').onclick = exportRecent;
 $('#btnScore').onclick = () => setScore(!scoreShown);
 $('#btnLink').onclick = async () => {
   const o = {};
-  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'velGain', 'autoPedal', 'room', 'hall', 'seat', 'velFixed', 'velLo', 'velHi']) if (P[k] !== DEFAULTS[k]) o[k] = P[k];
+  for (const k of [...DESIGN_KEYS, ...MIX_KEYS, ...WK_KEYS, 'velGain', 'autoPedal', 'express', 'room', 'hall', 'seat', 'velFixed', 'velLo', 'velHi']) if (P[k] !== DEFAULTS[k]) o[k] = P[k];
   if (songLib) {                                            // il brano si condivide solo se è della libreria
     o.song = songLib;
     if (song.transpose) o.tr = song.transpose;
     if (pl.rate !== 1) o.rate = Math.round(pl.rate * 100);
-    if (ab.a != null && ab.b != null) o.ab = [+ab.a.toFixed(2), +ab.b.toFixed(2)];
+    if (ab.a != null && ab.b != null) o.ab = [ab.a, ab.b].map(t => +toWritten(song, t).toFixed(2));   // tempo scritto: non dipende da Expression
   }
   const p = packLink(o);
   history.replaceState(null, '', location.pathname + location.search + '#p=' + p);
@@ -1714,9 +1737,9 @@ function frame(now) {
 }
 const setText = (el, s) => { if (el.textContent !== s) el.textContent = s; };
 // pedali della partitura: ricerca binaria per tipo
-let ccIdx = null, ccSong = null;
+let ccIdx = null, ccFrom = null;
 function ccAtFast(cc, t) {
-  if (ccSong !== song) { ccSong = song; ccIdx = { 64: [], 66: [], 67: [] }; for (const c of song.controls) ccIdx[c.cc].push(c); }
+  if (ccFrom !== song.controls) { ccFrom = song.controls; ccIdx = { 64: [], 66: [], 67: [] }; for (const c of song.controls) ccIdx[c.cc].push(c); }
   const a = ccIdx[cc]; const i = bsearch(a, t + 1e-9, c => c.t) - 1;
   return i >= 0 ? a[i].v : 0;
 }

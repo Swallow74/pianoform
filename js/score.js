@@ -2,6 +2,7 @@
 // Lo spazio orizzontale è proporzionale al tempo. Le note attive prendono il colore della loro traccia.
 // Clic = va lì; trascinamento e rotella scorrono la pagina, che dopo poco torna a seguire la musica.
 import { beatAt, beatLen } from './beats.js?v=1';
+import { toPlayed } from './express.js?v=1';
 
 const LETTER = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6 };
 const diatonic = (k) => (Math.floor(k / 12) - 1) * 7 + LETTER[k % 12];   // solo tasti bianchi; C4 (MIDI 60) = 28
@@ -32,8 +33,9 @@ let SHAPES = null;
 const shapes = () => SHAPES || (SHAPES = [brush(G_CLEF), brush(F_CLEF)]);
 
 // Impaginazione: rigo, posizione, alterazione da scrivere, accordi e travature. Non dipende dalle misure del canvas.
+// Valori e raggruppamenti vengono dal tempo scritto (s0, grid0), le posizioni in orizzontale da quello suonato (start, grid).
 export function engrave(song) {
-  const grid = song.grid || [], keys = song.keys?.length ? song.keys : [{ t: 0, fifths: 0 }];
+  const grid = song.grid0 || song.grid || [], keys = song.keys?.length ? song.keys : [{ t: 0, fifths: 0 }];
   const staves = song.score?.staves === 2;
   const keyAlt = (f, letter) => { const i = ORDER.indexOf(letter); return f > 0 ? +(i < f) : f < 0 ? -(6 - i < -f) : 0; };
   const chords = [[], []], mem = new Map();
@@ -42,25 +44,28 @@ export function engrave(song) {
     const pos = diatonic(n.k - n.alt);                     // la posizione è quella della nota scritta
     let st = staves && n.staff && !song.transpose ? n.staff - 1 : +(pos < 28);
     if (st === 0 && pos < 22 || st === 1 && pos > 34) st = +(pos < 28);   // cambio di chiave nell'originale: troppi tagli
-    while (ki + 1 < keys.length && keys[ki + 1].t <= n.start + .02) ki++;
-    const g = beatAt(grid, n.start + .03), b = g < 0 ? null : grid[g].bar;
+    const s = n.s0 ?? n.start, e = n.e0 ?? n.end;
+    while (ki + 1 < keys.length && keys[ki + 1].t <= s + .02) ki++;
+    const g = beatAt(grid, s + .03), b = g < 0 ? null : grid[g].bar;
     if (b !== bar || b === null) { mem.clear(); bar = b; } // le alterazioni valgono fino alla stanghetta
     const id = st * 100 + pos, want = mem.get(id) ?? (keyAlt(keys[ki].fifths, ((pos % 7) + 7) % 7) || 0);
-    const it = { n, st, pos, acc: n.alt === want ? null : n.alt, dur: g < 0 ? 0 : (n.end - n.start) / beatLen(grid, g) };
+    const it = { n, st, pos, acc: n.alt === want ? null : n.alt, dur: n.grace ? .25 : n.quarters ?? (g < 0 ? 0 : (e - s) / beatLen(grid, g)) };
     mem.set(id, n.alt);
     const row = chords[st], last = row[row.length - 1];
-    if (last && n.start - last.t < .035) { last.items.push(it); last.lo = Math.min(last.lo, pos); last.hi = Math.max(last.hi, pos); last.dur = Math.min(last.dur, it.dur); }
-    else row.push({ t: n.start, st, items: [it], lo: pos, hi: pos, dur: it.dur, beat: g, beams: 0, beam: null });
+    if (last && s - last.s < .035 && last.grace === n.grace) { last.items.push(it); last.lo = Math.min(last.lo, pos); last.hi = Math.max(last.hi, pos); last.dur = Math.min(last.dur, it.dur); }
+    else row.push({ t: n.start, s, st, grace: n.grace, items: [it], lo: pos, hi: pos, dur: it.dur, beat: g, beams: 0, beam: null });
     return it;
   });
-  chords.forEach((row, st) => {
-    row.forEach((c) => {
+  chords.forEach((all, st) => {
+    all.forEach((c, i) => {
+      if (c.grace) { c.beat = -1; c.main = all.slice(i + 1, i + 12).find(m => !m.grace); }   // piccola, appoggiata alla sua nota
       const mid = BASE[st] + 4;
       c.up = (c.lo + c.hi) / 2 < mid;
       c.items.sort((a, b) => a.pos - b.pos);
       c.items.forEach((it, i) => { it.shift = i > 0 && it.pos - c.items[i - 1].pos === 1 && !c.items[i - 1].shift; });   // seconde affiancate
     });
     // travatura: gli attacchi brevi dello stesso movimento
+    const row = all.filter(c => !c.grace);
     for (let i = 0; i < row.length;) {
       let j = i + 1;
       while (j < row.length && row[j].beat === row[i].beat && row[i].beat >= 0) j++;
@@ -71,7 +76,7 @@ export function engrave(song) {
         const end = grid[row[i].beat].t + len, up = grp.reduce((s, c) => s + (c.lo + c.hi) / 2 - BASE[st] - 4, 0) < 0;
         const beam = { up, ext: up ? Math.max(...grp.map(c => c.hi)) : Math.min(...grp.map(c => c.lo)), last: grp[grp.length - 1] };
         grp.forEach((c, q) => {
-          const r = ((grp[q + 1]?.t ?? end) - c.t) / len;
+          const r = ((grp[q + 1]?.s ?? end) - c.s) / len;
           c.up = up; c.beam = beam; c.beams = r < .17 ? 3 : r < .36 ? 2 : 1; c.next = grp[q + 1] || null; c.prev = grp[q - 1] || null;
         });
       }
@@ -79,9 +84,9 @@ export function engrave(song) {
     }
   });
   // spazio per secondo: i valori più rapidi del brano devono restare leggibili
-  const gaps = chords.flatMap(r => r.slice(1).map((c, i) => c.t - r[i].t)).filter(d => d > .04).sort((a, b) => a - b);
+  const gaps = chords.map(r => r.filter(c => !c.grace)).flatMap(r => r.slice(1).map((c, i) => c.t - r[i].t)).filter(d => d > .04).sort((a, b) => a - b);
   const pps = Math.max(80, Math.min(230, 17 / (gaps[Math.floor(gaps.length * .15)] || .2)));
-  return { items, chords, grid, keys, pps };
+  return { items, chords, grid: song.grid || [], keys: keys.map(k => ({ ...k, t: toPlayed(song, k.t) })), pps };
 }
 
 export class ScoreView {
@@ -152,13 +157,13 @@ export class ScoreView {
       if (x - lastNo > 26) { g.fillStyle = 'rgba(227,194,122,.6)'; g.fillText(grid[i].bar, x + 3, top - S * 1.1); lastNo = x; }
     }
 
-    const hx = S * .58, hy = S * .44;
     for (const st of [0, 1]) {
       const row = chords[st];
       let lo = 0, hi = row.length;
       while (lo < hi) { const m = (lo + hi) >> 1; if (row[m].t < t0) lo = m + 1; else hi = m; }
       for (let i = lo; i < row.length && row[i].t < t1; i++) {
-        const c = row[i], x = X(c.t);
+        const c = row[i], z = c.grace ? .62 : 1, hx = S * .58 * z, hy = S * .44 * z;
+        const x = c.main ? X(c.main.t) - S * (.4 + 1.05 * c.grace + (c.main.items.some(it => it.acc != null) ? 1 : 0)) : X(c.t);
         // tagli addizionali
         g.strokeStyle = 'rgba(227,194,122,.5)'; g.lineWidth = 1; g.beginPath();
         for (let p = BASE[st] - 2; p >= c.lo; p -= 2) { g.moveTo(x - S, Y(p, st)); g.lineTo(x + S, Y(p, st)); }
@@ -167,7 +172,7 @@ export class ScoreView {
         // gambo, travatura o codetta
         if (c.dur < 3.6) {
           const s = c.up ? 1 : -1, sx = x + s * (hx - .6), y0 = Y(c.up ? c.lo : c.hi, st);
-          const y1 = c.beam ? Y(c.beam.ext, st) - s * S * 3.1 : Y(c.up ? c.hi : c.lo, st) - s * S * 3.1;
+          const y1 = c.beam ? Y(c.beam.ext, st) - s * S * 3.1 : Y(c.up ? c.hi : c.lo, st) - s * S * 3.1 * z;
           g.strokeStyle = g.fillStyle = ink; g.lineWidth = 1.15;
           g.beginPath(); g.moveTo(sx, y0); g.lineTo(sx, y1); g.stroke();
           for (let b = 0; b < c.beams; b++) {
