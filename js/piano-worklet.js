@@ -24,6 +24,20 @@ const BODY_FC = 180, BODY_K = 38, BODY_K1 = 51, BODY_SH = 0.26;
 const BODY_HOLD = 1, BODY_T60 = 30;
 const BODY_W = Float32Array.from({ length: KEYS }, (_, k) => k + LOW < BODY_K ? 1 : 0);
 const BODY_S = Float32Array.from({ length: KEYS }, (_, k) => k + LOW < BODY_K ? 0 : BODY_SH * (1 - smooth(BODY_K + 2, BODY_K1, k + LOW)));
+// Quello che un campione da solo non sa fare, tarato su registrazioni vere (vedi README, "Taratura dell'ibrido").
+// Alone dopo il rilascio: lo smorzatore non ferma tutto. Una frazione REL_RHO del suono (di più negli acuti, dove molte corde
+// non hanno smorzatore) si spegne con T60 REL_T: −40, −54, −71 dB a 0,3, 0,6 e 1,2 s (in due pianoforti veri −50, −58, −72; prima −45, −73, −112).
+const REL_RHO = Float32Array.from({ length: KEYS }, (_, k) => 0.025 * 2 ** (Math.max(0, k + LOW - 57) / 15)), REL_T = 2.6;
+// Risonanza simpatica: corde meno "lunghe" di quelle del modello solo fisico (T60 × SYM_T) ma eccitate di più, soprattutto
+// dal colpo (peso SYM_A al martelletto, che cala in SYM_TAU s, tra SYM_LO e SYM_HI Hz: più in basso rimbomba): l'alone parte forte e si spegne, come nel piano vero.
+const SYM_T = 0.45, SYM_G = 1.2, SYM_A = 8, SYM_TAU = 0.03, SYM_LO = 90, SYM_HI = 400;
+// Una corda: mensola sugli acuti (dB) e coda che cala meno; misurate sul modello fisico, dove il martelletto spostato
+// colpisce due corde su tre col feltro più morbido. I bassi (una o due corde) cambiano poco.
+const UNA_DB = 3.5, UNA_TAIL = 0.15;
+// Carattere del tasto: i due tasti accanto a quello registrato usano lo stesso campione e suonavano identici (1 dB di
+// differenza tra le armoniche; in un piano vero 8). CH_N armoniche spostate di ±CH_DB, sempre uguali per quel tasto.
+const CH_N = 5, CH_DB = 6;
+const hash = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return x - Math.floor(x); };
 // smorzatore sui campioni: T60 dopo il rilascio del tasto (bassi lenti, acuti rapidi)
 const damperT60 = m => m <= 60 ? 1.2 + (m - 21) * (0.45 - 1.2) / 39 : Math.max(0.2, 0.45 + (m - 60) * (0.25 - 0.45) / 28);
 
@@ -250,6 +264,7 @@ export class PianoEngine {
     this.fs = fs;
     this.voices = new Array(KEYS).fill(null);
     this.keyDown = new Uint8Array(KEYS);
+    this.rel = new Float32Array(KEYS).fill(1);   // rapidità dello smorzatore dalla velocità di rilascio (1 = neutra)
     this.sost = new Uint8Array(KEYS);
     this.sustain = 0; this.una = 0; this.sostOn = false;
     this.queue = [];
@@ -259,7 +274,8 @@ export class PianoEngine {
     this.layLp = Array.from({ length: 5 }, () => [new Biquad('lowpass', BODY_FC, 0.5412, fs), new Biquad('lowpass', BODY_FC, 1.3066, fs)]);
     // motore ibrido: campioni per la nota, corde fisiche solo per le risonanze
     this.smp = null;
-    this.ks = Array.from({ length: KEYS }, () => ({ inst: [], ob: new Float32Array(128), obFrame: -1, energy: 0, lastT: -9, lastL: -1 }));
+    this.ks = Array.from({ length: KEYS }, () => ({ inst: [], ob: new Float32Array(128), obFrame: -1, energy: 0, lastT: -9, lastL: -1, ch: null, lo: null, loG: 0 }));
+    this.kb = [new Float32Array(128), new Float32Array(128)];
     this.sdk = Float64Array.from({ length: KEYS }, (_, k) => 6.9 / (damperT60(k + LOW) * fs));
     this.skill = Math.exp(-6.9 / (0.1 * fs));
     this.sym = new Float32Array(128);
@@ -283,7 +299,7 @@ export class PianoEngine {
     // risonatori simpatici
     this.sb = d.map(x => {
       const len = Math.ceil(x.sympD) + 3;
-      return { buf: new Float32Array(len), len, D: x.sympD, w: 0, prev: 0, g: 0, gU: x.sympG, gD: x.sympGd, e: 0 };
+      return { buf: new Float32Array(len), len, D: x.sympD, w: 0, prev: 0, g: 0, gU: x.sympG, gH: x.sympG ** (1 / SYM_T), gD: x.sympGd, e: 0 };
     });
     // voci inattive ricostruite subito, quelle attive alla prossima nota libera
     for (let k = 0; k < KEYS; k++) {
@@ -299,8 +315,9 @@ export class PianoEngine {
 
   clear() { this.queue.length = 0; }
 
-  keyOff(k) {
+  keyOff(k, rv = 0) {
     this.keyDown[k] = 0;
+    this.rel[k] = rv > 0 && this.sustain < 0.5 ? 2 ** ((rv - 64) / 64) : 1;   // col pedale giù decide il pedale
     const v = this.voices[k];
     if (v && v.active) v.release(this.P.relNoise ?? 0);
   }
@@ -317,7 +334,7 @@ export class PianoEngine {
       case 'on': {
         if (k < 0 || k >= KEYS) return;
         if (e.v <= 0) { this.keyOff(k); return; }
-        this.keyDown[k] = 1;
+        this.keyDown[k] = 1; this.rel[k] = 1;
         if (this.P.engine === 'hybrid' && this.smp) {
           this.sampleOn(k, e.v, this.now);
           if (!(BODY_W[k] > 0 && (this.P.body ?? 3) > 0)) break;
@@ -330,7 +347,7 @@ export class PianoEngine {
         v.strike(0.15 * Math.pow(40, x), this.P.hardness, this.una, this.P.knock);
         break;
       }
-      case 'off': if (k >= 0 && k < KEYS) this.keyOff(k); break;
+      case 'off': if (k >= 0 && k < KEYS) this.keyOff(k, e.rv); break;
       case 'cc':
         if (e.cc === 64) {
           const nv = e.v / 127;
@@ -379,53 +396,77 @@ export class PianoEngine {
     const x = Math.max(1, Math.pow(Math.min(127, vel) / 127, this.P.velCurve) * 127);
     const N = S.noms, lv = S.lv[ci], br = S.br[ci];
     let j = 0; while (j < N.length - 2 && x > N[j + 1]) j++;
-    const u = (x - N[j]) / (N[j + 1] - N[j]), uc = Math.min(1, Math.max(0, u));
-    const lvT = lv[j] + (lv[j + 1] - lv[j]) * uc;
-    const brT = br[j] + (br[j + 1] - br[j]) * uc;
+    const ul = Math.min(1, Math.max(0, (x - N[j]) / (N[j + 1] - N[j])));
+    const lvT = lv[j] + (lv[j + 1] - lv[j]) * ul;
+    const brT = br[j] + (br[j + 1] - br[j]) * ul;
     const s = this.ks[k];
-    let li = uc < 0.5 ? j : j + 1;
+    let li = ul < 0.5 ? j : j + 1;
     // nota ribattuta: mai la stessa registrazione due volte di fila. Si pesca tra i due strati che racchiudono la velocità
     // e il successivo più vicino, ricondotti allo stesso livello e timbro. Dal Mi♭5 in su gli strati si somigliano
     // meno (fino a 5 dB) e il terzo non si usa; non si usa nemmeno se andrebbe alzato di oltre 6 dB (fruscio).
     if (t - s.lastT < 1.5) {
-      const pool = [j, j + 1], far = uc < 0.5 ? j - 1 : j + 2;
+      const pool = [j, j + 1], far = ul < 0.5 ? j - 1 : j + 2;
       if (m < 75 && far >= 0 && far < N.length && lvT - lv[far] < 6) pool.push(far);
       const other = pool.filter(x => x !== s.lastL);
       li = other[Math.floor(Math.random() * other.length)];
     }
     s.lastT = t; s.lastL = li;
     // micro-variazioni a ogni colpo: ±0,5 dB, ±1 cent, ±1 dB di brillantezza
-    const gdB = lvT - lv[li] + (S.kdb ? S.kdb[k] : 0) + (Math.random() * 2 - 1) * 0.5, shelf = brT - br[li] + (Math.random() * 2 - 1);
+    const uc = this.una * (this.design[k].strings.length === 3 ? 1 : 0.3);
+    const gdB = lvT - lv[li] + (S.kdb ? S.kdb[k] : 0) + (Math.random() * 2 - 1) * 0.5, shelf = brT - br[li] + (Math.random() * 2 - 1) - UNA_DB * uc;
     // accordatura: trasposizione dal campione + correzione per tasto dell'sfz Accurate + temperamento/diapason/stretch
     const cents = this.design[k].smpCents + (S.tune ? S.tune[k] : 0) + (Math.random() * 2 - 1);
     const rate = 2 ** ((m - c) / 12 + cents / 1200);
     const tw = Math.tan(Math.PI * Math.min(S.fc[ci], 0.45 * this.fs) / this.fs);
     const tl = S.tails?.[ci]?.[li];
-    for (const o of s.inst) o.kill = true;   // ribattuta: il suono precedente si spegne in fretta
-    const lo = BODY_S[k] * (this.P.body ?? 3);
-    s.inst.push({ buf: S.data[ci][li], tl: tl ? tl.d : null, tr: tl ? tl.r / this.fs : 0, pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, kill: false,
+    // ribattuta: il martelletto non ferma la corda che vibra già (nel modello fisico ne resta il 100% entro 0,2 dB), i due
+    // suoni si sommano. Restano i due precedenti più forti: gli altri sono coperti e costerebbero calcolo.
+    if (!s.inst.length) s.ch = this.character(k, m - c);
+    else for (const o of s.inst.filter(o => !o.kill).sort((a, b) => b.e - a.e).slice(2)) o.kill = true;
+    s.inst.push({ buf: S.data[ci][li], tl: tl ? tl.d : null, tr: tl ? tl.r / this.fs : 0, pos: 0, rate, g: SMP_G * (1 - SMP_VT + SMP_VT * (x / 127) ** 2) * 10 ** (gdB / 20) * (1 - 0.25 * this.una) / 32768, env: 1, res: 0, e: 0, age: 0, xc: SYM_A, xm: 0, xn: 0, uc: uc * UNA_TAIL, kill: false,
       // mensola di 1° ordine a fc: brillantezza dello strato riportata a quella della velocità suonata
-      sh: Math.abs(shelf) > 0.05 ? 10 ** (shelf / 20) - 1 : 0, sa: (1 - tw) / (1 + tw), hl: 0, hr: 0, xl: 0, xr: 0,
-      lo: lo > 0 ? [0, 1].map(() => new Biquad('lowshelf', BODY_FC, Math.SQRT1_2, this.fs, 1 + lo)) : null });
+      sh: Math.abs(shelf) > 0.05 ? 10 ** (shelf / 20) - 1 : 0, sa: (1 - tw) / (1 + tw), hl: 0, hr: 0, xl: 0, xr: 0 });
     // polifonia: oltre il limite si spegne l'istanza più debole (chi è già in coda vale ~30 dB meno)
     let cnt = 0, q = null, qe = Infinity;
-    for (const t of this.ks) for (const o of t.inst) { if (o.kill) continue; cnt++; const e = o.g * o.env * (o.pos > SMP_TAIL * this.fs ? 0.03 : 1); if (e < qe) { qe = e; q = o; } }
+    for (const t of this.ks) for (const o of t.inst) { if (o.kill) continue; cnt++; const e = o.g * (o.env + o.res) * (o.pos > SMP_TAIL * this.fs ? 0.03 : 1); if (e < qe) { qe = e; q = o; } }
     if (cnt > this.P.maxVoices && q) q.kill = true;
   }
 
+  // banco di risonatori in parallelo sulle prime armoniche (y = x + Σ g·passabanda); null sul tasto registrato
+  character(k, off) {
+    if (!off || !CH_DB) return null;
+    const f0 = this.design[k].f0, h0 = k + LOW < BODY_K ? 3 : 1, c = [], w = [1, 0.6, 0.35, 0.2, 0.12];
+    let p = 0, q = 0;
+    for (let i = 0; i < CH_N; i++) {
+      const h = h0 + i, f = h * f0;
+      if (f > 6000) break;
+      const g = 10 ** ((hash(k, h) * 2 - 1) * (h === 1 ? CH_DB / 2 : CH_DB) / 20), al = Math.sin(2 * Math.PI * f / this.fs) / (4 * h), a0 = 1 + al;   // banda f0/2
+      p += w[i] * g * g; q += w[i];
+      c.push((g - 1) * al / a0, -2 * Math.cos(2 * Math.PI * f / this.fs) / a0, (1 - al) / a0);
+    }
+    if (!c.length) return null;
+    const n = c.length / 3;
+    return { n, c: Float64Array.from(c), y: new Float64Array(4 * n), x: new Float64Array(4), g: Math.sqrt((q + 1) / (p + 1)) };
+  }
+
   renderSamples(SL, SR, sym, i0, i1) {
-    const fs = this.fs;
+    const fs = this.fs, tau = Math.exp(-1 / (SYM_TAU * fs)), xa = 1 - Math.exp(-2 * Math.PI * SYM_HI / fs), xb = 1 - Math.exp(-2 * Math.PI * SYM_LO / fs), len = Math.max(1, i1 - i0);
+    if (this.kb[0].length < i1) this.kb = [new Float32Array(i1), new Float32Array(i1)];
+    const [KL, KR] = this.kb;
     for (let k = 0; k < KEYS; k++) {
       const s = this.ks[k];
       if (!s.inst.length) continue;
       if (s.obFrame !== this.blk) { s.ob.fill(0); s.obFrame = this.blk; }
-      const ob = s.ob, dk = Math.exp(-this.damperAmt(k) * this.sdk[k] * (this.P.damper ?? 1));
+      const ob = s.ob, amt = this.damperAmt(k), dk = Math.exp(-amt * this.sdk[k] * this.rel[k] * (this.P.damper ?? 1)), rk = Math.exp(-amt * 6.9 / (REL_T * fs));
+      KL.fill(0, i0, i1); KR.fill(0, i0, i1);
+      const rho = REL_RHO[k];
       let e = 0;
       for (const o of s.inst) {
-        const buf = o.buf, end = (buf.length >> 1) - 2, mul = o.kill ? this.skill : dk, rate = o.rate, g = o.g;
-        const sh = o.sh, sa = o.sa, h0 = (1 + sa) / 2, lo = o.lo;
+        const buf = o.buf, end = (buf.length >> 1) - 2, mul = o.kill ? this.skill : dk, mr = o.kill ? this.skill : rk, rate = o.rate;
+        const g = o.uc ? o.g * (1 + o.uc * (1 - Math.exp(-o.age / 0.6))) : o.g;
+        const sh = o.sh, sa = o.sa, h0 = (1 + sa) / 2;
         const tl = o.tl, tr = o.tr, t0 = SMP_TAIL * fs, tend = tl ? (tl.length >> 1) - 3 : 0;
-        let pos = o.pos, env = o.env;
+        let pos = o.pos, env = o.env, res = o.res, xc = o.xc, xl = o.xm, xh = o.xn, eo = 0;
         for (let i = i0; i < i1; i++) {
           let a = 0, b = 0;
           if (pos < end) {
@@ -436,21 +477,47 @@ export class PianoEngine {
           if (q >= 1 && q < tend) {   // interpolazione cubica: a 12 kHz quella lineare lascerebbe immagini udibili
             const p = q | 0, f = q - p, j = p << 1;
             a += cubic(tl[j - 2], tl[j], tl[j + 2], tl[j + 4], f); b += cubic(tl[j - 1], tl[j + 1], tl[j + 3], tl[j + 5], f);
-          } else if (pos >= end) { env = 0; break; }
-          a *= g * env; b *= g * env;
+          } else if (pos >= end) { env = res = 0; break; }
+          const ge = g * (env + res);
+          a *= ge; b *= ge;
           if (sh) {
             o.hl = h0 * (a - o.xl) + sa * o.hl; o.xl = a; a += sh * o.hl;
             o.hr = h0 * (b - o.xr) + sa * o.hr; o.xr = b; b += sh * o.hr;
           }
-          const mo = (a + b) * 0.5; sym[i] += mo; ob[i] += mo; e += mo * mo;
-          if (lo) { a = lo[0].tick(a); b = lo[1].tick(b); }
-          SL[i] += a; SR[i] += b;
-          env *= mul; pos += rate;
+          const mo = (a + b) * 0.5; xl += xa * (mo - xl); xh += xb * (xl - xh);
+          const mx = (mo + xc * (xl - xh)) * SYM_G; sym[i] += mx; ob[i] += mx; eo += mo * mo;
+          KL[i] += a; KR[i] += b;
+          const en = env * mul; res = (res + (o.kill ? 0 : (env - en) * rho)) * mr; env = en; xc *= tau; pos += rate;
         }
-        o.pos = pos; o.env = env;
+        o.pos = pos; o.env = env; o.res = res; o.xc = xc; o.xm = xl; o.xn = xh; o.age += len / fs; o.e = eo / len; e += eo;
       }
-      s.inst = s.inst.filter(o => o.env > 1e-4);
-      s.energy = e / Math.max(1, i1 - i0);
+      if (s.ch) this.colour(s.ch, KL, KR, i0, i1);
+      const lo = BODY_S[k] * (this.P.body ?? 3);
+      if (lo > 0) {
+        if (!s.lo || s.loG !== lo) { s.loG = lo; s.lo = [0, 1].map(() => new Biquad('lowshelf', BODY_FC, Math.SQRT1_2, fs, 1 + lo)); }
+        const [fl, fr] = s.lo;
+        for (let i = i0; i < i1; i++) { SL[i] += fl.tick(KL[i]); SR[i] += fr.tick(KR[i]); }
+      } else for (let i = i0; i < i1; i++) { SL[i] += KL[i]; SR[i] += KR[i]; }
+      s.inst = s.inst.filter(o => o.env + o.res > 1e-4);
+      s.energy = e / len;
+    }
+  }
+
+  colour(h, KL, KR, i0, i1) {
+    const { n, c, y, x, g } = h;
+    for (let ch = 0; ch < 2; ch++) {
+      const B = ch ? KR : KL, o = ch * 2 * n;
+      let x1 = x[2 * ch], x2 = x[2 * ch + 1];
+      for (let i = i0; i < i1; i++) {
+        const v = B[i], d = v - x2;
+        let t = v;
+        for (let j = 0; j < n; j++) {
+          const q = o + 2 * j, w = d * c[3 * j] - c[3 * j + 1] * y[q] - c[3 * j + 2] * y[q + 1];
+          y[q + 1] = y[q]; y[q] = w; t += w;
+        }
+        x2 = x1; x1 = v; B[i] = t * g;
+      }
+      x[2 * ch] = x1; x[2 * ch + 1] = x2;
     }
   }
 
@@ -508,12 +575,12 @@ export class PianoEngine {
     for (let k = 0; k < KEYS; k++) {
       const v = this.voices[k];
       if (!v || !v.active) continue;
-      const amt = this.damperAmt(k);
+      const amt = this.damperAmt(k), dT = 1 - amt * (1 - v.d.gd ** this.rel[k]);
       v.dnAmt = this.P.relNoise ?? 0;
-      if (!hyb) { v.render(L, R, sym, i0, i1, 1 - amt * (1 - v.d.gd), this.blk, this.Bu); continue; }
+      if (!hyb) { v.render(L, R, sym, i0, i1, dT, this.blk, this.Bu); continue; }
       const T = Y.tmp, w = BODY_W[k] * (this.P.body ?? 3) * Math.exp(-Math.max(0, v.age - BODY_HOLD) * 6.9 / BODY_T60);
       for (const a of T) a.fill(0, i0, i1);
-      v.render(T[0], T[1], T[2], i0, i1, 1 - amt * (1 - v.d.gd), this.blk, [T[3], T[4], T[5]]);
+      v.render(T[0], T[1], T[2], i0, i1, dT, this.blk, [T[3], T[4], T[5]]);
       if (w > 0) for (let c = 0; c < 5; c++) { const s = T[c < 2 ? c : c + 1], a = Y.acc[c]; for (let i = i0; i < i1; i++) a[i] += w * s[i]; }
     }
     if (!hyb) return;
@@ -537,11 +604,11 @@ export class PianoEngine {
         this.pn *= this.pnDec; this.pt *= this.ptDec;
       }
     }
-    const amt = this.P.symp * 0.0016;
+    const amt = this.P.symp * 0.0016, hyb = this.P.engine === 'hybrid' && this.smp;
     if (amt <= 0) return;
     for (let k = 0; k < KEYS; k++) {
       const r = this.sb[k], open = 1 - this.damperAmt(k);
-      const gT = r.gD + (r.gU - r.gD) * open;
+      const gT = r.gD + ((hyb ? r.gH : r.gU) - r.gD) * open;
       if (open < 0.01 && r.e < 1e-12) { r.g = gT; continue; }
       const { buf, len, D } = r;
       const v = this.voices[k], own = v && v.obFrame === this.blk ? v.ob : null;

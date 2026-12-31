@@ -121,3 +121,54 @@ test('corpo dei bassi: rinforza la fondamentale allo stesso modo qualunque sia l
     }
   } finally { Math.random = real; }
 });
+
+// motore ibrido con campioni finti: una sinusoide costante per strato, senza risonanze né corpo dei bassi
+const SR = 48000, DES = designAll({ ...DEFAULTS }, SR);
+const fixed = (fn) => () => { const real = Math.random; Math.random = () => 0.5; try { fn(); } finally { Math.random = real; } };   // senza micro-variazioni
+function hybrid(events, freq = (c) => 440 * 2 ** ((c - 69) / 12)) {
+  const zero = Array.from({ length: 30 }, () => [0, 0]), k88 = new Array(88).fill(0);
+  const tone = (f) => { const d = new Int16Array(8 * SR); for (let i = 0; i < 4 * SR; i++) d[2 * i] = d[2 * i + 1] = Math.round(8000 * Math.sin(2 * Math.PI * f * i / SR)); return d; };
+  const cache = new Map(), data = Array.from({ length: 30 }, (_, i) => [0, 1].map(l => ({ get v() { const id = i * 2 + l; if (!cache.has(id)) cache.set(id, tone(freq(21 + 3 * i, l))); return cache.get(id); } })));
+  const lazy = data.map(p => new Proxy(p, { get: (o, q) => (q === '0' || q === '1') ? o[q].v : o[q] }));
+  const eng = new PianoEngine(SR, { design: DES, params: { hardness: 1, knock: 0, pedNoise: 0, relNoise: 0, symp: 0, velCurve: 1, maxVoices: 56, engine: 'hybrid', body: 0 },
+    samples: { noms: [30, 100], lv: zero, br: zero, fc: new Array(30).fill(1500), tune: k88, kdb: k88, data: lazy } });
+  eng.push(events);
+  const out = [];
+  return { eng, run(sec) { for (const end = Math.round(sec * SR / B) * B; out.length < end;) { const L = new Float32Array(B); eng.render(L, new Float32Array(B), out.length); out.push(...L); } return out; } };
+}
+const dB = (x, a, b) => 10 * Math.log10(energy(x, Math.round(a * SR), Math.round(b * SR)) / (b - a) + 1e-20);
+
+test('nota ribattuta col pedale: la corda che vibrava continua a suonare, al massimo tre suoni per tasto', fixed(() => {
+  const ped = { t: 0, type: 'cc', cc: 64, v: 127 }, h = hybrid([ped, { t: 0, type: 'on', k: 60, v: 100 }, { t: 0.5, type: 'on', k: 60, v: 40 }]);
+  h.run(0.45); const [first] = h.eng.ks[39].inst;
+  h.run(1.2);
+  assert.ok(h.eng.ks[39].inst.includes(first) && !first.kill && first.env === 1, 'il primo suono non si spegne');
+  const many = hybrid([ped, ...Array.from({ length: 12 }, (_, i) => ({ t: i * 0.1, type: 'on', k: 60, v: 70 }))]);
+  many.run(1.3);
+  assert.ok(many.eng.ks[39].inst.filter(o => !o.kill).length <= 3);
+}));
+
+test('rilascio: resta un alone che si spegne piano, e la velocità di rilascio cambia lo smorzatore', fixed(() => {
+  const play = (rv) => hybrid([{ t: 0, type: 'on', k: 60, v: 90 }, { t: 1, type: 'off', k: 60, rv }]).run(2.6);
+  const x = play(0), n = dB(x, 0.5, 1), a = dB(x, 1.4, 1.8) - n, b = dB(x, 1.8, 2.6) - n;
+  assert.ok(a < -34 && a > -50, `0,4-0,8 s dopo: ${a.toFixed(1)} dB`);
+  assert.ok(b < a - 6 && b > -70, `0,8-1,6 s dopo: ${b.toFixed(1)} dB`);
+  const [slow, mid, fast] = [20, 0, 110].map(rv => dB(play(rv), 1.03, 1.1) - n);
+  assert.ok(slow > mid + 1 && mid > fast + 1, `lento ${slow.toFixed(1)}, neutro ${mid.toFixed(1)}, rapido ${fast.toFixed(1)}`);
+}));
+
+test('carattere dei tasti: quello registrato resta intatto, i due accanto hanno armoniche proprie e sempre uguali', fixed(() => {
+  const e = hybrid([]).eng, at = (m) => e.character(m - 21, m - (21 + 3 * Math.round((m - 21) / 3)));
+  assert.equal(at(60), null);
+  for (const m of [59, 61, 38, 100]) {
+    const h = at(m);
+    assert.deepEqual([...h.c], [...at(m).c]);
+    assert.ok(h.g > 0.6 && h.g < 1.6 && [...h.c].every(Number.isFinite), `tasto ${m}`);
+  }
+  assert.notDeepEqual([...at(59).c], [...at(61).c]);
+}));
+
+test('una corda: suono più velato, non solo più piano', fixed(() => {
+  const f = (c, l) => 440 * 2 ** ((c - 69) / 12), x = [0, 127].map(u => { const h = hybrid([{ t: 0, type: 'cc', cc: 67, v: u }, { t: 0, type: 'on', k: 60, v: 60 }], f); h.run(0.1); return h.eng.ks[39].inst[0]; });
+  assert.ok(x[1].g < x[0].g && x[1].sh < x[0].sh - 0.2 && x[1].uc > 0 && x[0].uc === 0);
+}));

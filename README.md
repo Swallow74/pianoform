@@ -14,9 +14,28 @@ Pianoforte a coda simulato nel browser, con due motori (Regolazioni → Sound en
   velocità, la cancellava: il corpo viene da una mensola a 180 Hz sul campione stesso (+5 dB, nulla dal Mi♭3). Dopo 1 s il corpo cala con un T60 aggiuntivo di 30 s, altrimenti con il pedale
   la corda (coda di 40 s) restava da sola come rombo dopo la fine del campione. L'allargamento stereo agisce solo sul modello fisico (sui campioni, già stereo,
   porterebbe l'immagine in controfase).
+  La fisica copre poi quello che un campione non può sapere (vedi "Taratura dell'ibrido"): ribattute che si sommano alla
+  corda che vibra già, alone dopo il rilascio, risonanza col pedale, una corda, velocità di rilascio, carattere dei singoli tasti.
 - **Modello fisico**: corde a guida d'onda digitale con martelletto non lineare,
   dispersione, accoppiamento al ponticello, tavola armonica **misurata** e sala a
   convoluzione, senza campioni.
+
+## Taratura dell'ibrido
+
+Regola: la corda fisica non suona mai sopra le armoniche che il campione ha già (si cancellano); modifica il campione o suona
+dove il campione tace. Costanti in testa a `js/piano-worklet.js`, scelte misurando registrazioni vere (nel repo ci sono solo
+i numeri ricavati, nessun loro file):
+
+| Effetto | Riferimento | Vero | Prima | Ora |
+|---|---|---|---|---|
+| Alone col pedale, fuori dalle armoniche della nota (Mi3-Fa4, 0,3-1 / 1-2 / 2-3,5 / 3,5-5 s) | Osiris Piano (CC0), note con e senza pedale | −25 −33 −39 −43 dB | −36 −40 −44 −46 | −25 −30 −37 −43 |
+| Coda dopo il rilascio (0,2-0,4 / 0,4-0,8 / 0,8-1,6 s, tasto tenuto 1 s) | Salamander V3 "harm" (CC BY 3.0); Maestro CF-3 | −50 −61 −72 dB | −45 −73 −112 | −40 −54 −71 |
+| Differenza tra due tasti vicini (prime 16 armoniche) | University of Iowa, ogni tasto registrato | 8,0 dB | 1,0 nello stesso campione | 3,1 |
+| Vibrazione che resta dopo un secondo colpo | modello fisico (martelletto e corda) | 100% | 0% in 0,1 s | 100%, al massimo 3 suoni per tasto |
+| Una corda | modello fisico (due corde su tre, feltro più morbido) | | solo −2,5 dB | anche −3,5 dB sugli acuti e coda più lunga |
+
+La velocità di rilascio (0x80) conta solo se nel file o sulla tastiera assume almeno tre valori diversi: quasi tutti i programmi
+scrivono un numero fisso.
 
 ## Avvio
 

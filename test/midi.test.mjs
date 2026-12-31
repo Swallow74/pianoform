@@ -170,3 +170,9 @@ test('unisono: un colpo solo, tenuto quanto la voce più lunga, chiuso dalla rib
   assert.ok(Math.abs(a.end - 1.496) < 1e-9, `${a.end}: non 20 ms, e non oltre la ribattuta`);
   assert.equal(c.end, 2);
 });
+
+test('velocità di rilascio: si conserva solo se varia davvero', () => {
+  const song = (rv) => parseMidi(writeMidi([0, 1, 2, 3].flatMap(i => [{ t: i, type: 'on', k: 60 + i, v: 80 }, { t: i + 0.8, type: 'off', k: 60 + i, rv: rv(i) }])).buffer);
+  assert.deepEqual(song(i => 20 + 30 * i).notes.map(n => n.rv), [20, 50, 80, 110]);
+  assert.deepEqual(song(() => 90).notes.map(n => n.rv), [undefined, undefined, undefined, undefined]);
+});

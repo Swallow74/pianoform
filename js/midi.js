@@ -77,13 +77,15 @@ export function parseMidi(buffer) {
     while (k > 108) k -= 12;
     const key = e.tr * 2048 + e.ch * 128 + k;
     const prev = open.get(key);
-    if (prev) { prev.end = Math.max(prev.start + 0.03, sec); open.delete(key); }
+    if (prev) { prev.end = Math.max(prev.start + 0.03, sec); open.delete(key); if (e.kind === 'off' && e.v) prev.rv = e.v; }
     if (e.kind === 'on') {
       const n = { k, v: e.v, start: sec, end: sec + 0.5, tr: e.tr, ch: e.ch };
       notes.push(n); open.set(key, n); used.add(e.tr); onTicks.push(e.tick);
     }
   }
   for (const n of open.values()) n.end = Math.max(n.start + 0.3, sec);
+  // velocità di rilascio: vale solo se varia; quasi tutti i programmi scrivono un numero fisso (64, 0, 127)
+  if (new Set(notes.map(n => n.rv).filter(Boolean)).size < 3) for (const n of notes) delete n.rv;
   const song = finalize(notes, controls, [...used].sort((a, c) => a - c).map(t => ({ id: t, name: names[t] || `Track ${t + 1}` })), format, keys);
   song.title = title;            // meta 0x03 della traccia 0: il nome del brano, quando c'è
   song.copyright = copyright;    // meta 0x02
@@ -222,7 +224,7 @@ export function writeMidi(events, { bpm = 120, name = 'Pianoform' } = {}) {
   for (const e of seq) {
     const t = tk(e.t), dt = t - last; last = t;
     if (e.type === 'on') t1.push(...ev(dt, 0x90, e.k, e.v));
-    else if (e.type === 'off') t1.push(...ev(dt, 0x80, e.k, 64));
+    else if (e.type === 'off') t1.push(...ev(dt, 0x80, e.k, e.rv || 64));
     else if (e.type === 'cc') t1.push(...ev(dt, 0xb0, e.cc, e.v));
   }
   t1.push(...meta(0, 0x2f, []));

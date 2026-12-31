@@ -312,7 +312,7 @@ function schedule() {
     const n = N[pl.ni++];
     if (!sounds(n)) continue;
     out.push({ t: ctxTime(n.start) + n.lag, type: 'on', k: n.k, v: velOf(n) });
-    pl.pending.push({ s: n.end, k: n.k });
+    pl.pending.push({ s: n.end, k: n.k, rv: n.rv });
   }
   while (pl.ci < C.length && C[pl.ci].t < hz) {
     const c = C[pl.ci++];
@@ -321,7 +321,7 @@ function schedule() {
   if (pl.pending.length) {
     const keep = [];
     for (const p of pl.pending) {
-      if (p.s < hz) { if (!live.has(p.k)) out.push({ t: ctxTime(p.s), type: 'off', k: p.k }); }
+      if (p.s < hz) { if (!live.has(p.k)) out.push({ t: ctxTime(p.s), type: 'off', k: p.k, rv: p.rv }); }
       else keep.push(p);
     }
     pl.pending = keep;
@@ -390,11 +390,11 @@ function noteOn(m, v, color = '#f3d27a') {
   view.flash(m - LOW, v, color, scoreNow(latency()), true);
   view.flashes[view.flashes.length - 1].live = true;
 }
-function noteOff(m) {
+function noteOff(m, rv = 0) {
   if (!live.has(m)) return;
   live.delete(m);
-  recAdd({ type: 'off', k: m });
-  post([{ t: 0, type: 'off', k: m }]);
+  recAdd({ type: 'off', k: m, rv });
+  post([{ t: 0, type: 'off', k: m, rv }]);
 }
 function pedal(name, v) {
   livePed[name] = v;
@@ -553,13 +553,16 @@ function midiPanic() {
   midi.down.clear();
   for (const k of Object.keys(livePed)) if (livePed[k] && !kbPeds.has(k)) pedal(k, 0);
 }
+// velocità di rilascio: molte tastiere non la misurano e mandano sempre lo stesso numero, che non vuol dire niente
+const rvSeen = new Set();
+const relVel = (v) => { if (v) rvSeen.add(v); return rvSeen.size > 2 ? v : 0; };
 function onMidiMsg(ev) {
   const [st, a, b] = ev.data, ty = st & 0xf0;
   if (UI.midiCh && ((st & 15) + 1) !== UI.midiCh) return;   // filtro canale
   ensureAudio();
   const tr = kbTrans();                                     // tastiera corta: trasposizione d'ottava
   if (ty === 0x90 && b > 0) { midi.down.add(a + tr); noteOn(a + tr, b, '#7fe0c9'); }
-  else if (ty === 0x80 || ty === 0x90) { midi.down.delete(a + tr); noteOff(a + tr); }
+  else if (ty === 0x80 || ty === 0x90) { midi.down.delete(a + tr); noteOff(a + tr, ty === 0x80 ? relVel(b) : 0); }
   else if (ty === 0xb0 && (a === 120 || a === 123)) midiPanic();   // all sound off / all notes off
   else if (ty === 0xb0 && pedFromCC[a]) pedal(pedFromCC[a], b / 127);
 }
@@ -734,7 +737,7 @@ async function exportWav() {
     const events = [];
     for (const n of song.notes) {
       if (!sounds(n)) continue;
-      events.push({ t: 0.2 + n.start / pl.rate + n.lag, type: 'on', k: n.k, v: velOf(n) }, { t: 0.2 + n.end / pl.rate, type: 'off', k: n.k });
+      events.push({ t: 0.2 + n.start / pl.rate + n.lag, type: 'on', k: n.k, v: velOf(n) }, { t: 0.2 + n.end / pl.rate, type: 'off', k: n.k, rv: n.rv });
     }
     for (const c of song.controls) events.push({ t: 0.2 + c.t / pl.rate, type: 'cc', cc: c.cc, v: c.v });
     await Promise.race([buildGraph(off, P, { events }), cancelled]);
