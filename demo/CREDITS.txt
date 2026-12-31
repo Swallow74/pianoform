@@ -1,0 +1,5 @@
+grande-valse-brillante.mxl
+Frédéric Chopin (1810-1849), Grande valse brillante in E-flat major, Op. 18 (1833): public domain.
+Score from the PDMX "Public Domain MusicXML" dataset (https://zenodo.org/records/14648209), dedicated to the
+public domain by its transcriber on MuseScore. Changes for Pianoform: repeats and the two trills written out,
+analysis notes removed.

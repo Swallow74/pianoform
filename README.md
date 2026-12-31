@@ -82,6 +82,7 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/main.js` | interfaccia, riproduzione, registrazione, metronomo, sezione A-B, export WAV/MIDI, collegamento condivisibile, pannello Regolazioni |
 | `sw.js` + `manifest.webmanifest` + `icons/` | PWA: installabile e utilizzabile offline. Due cache: codice (nuova a ogni versione) e `pianoform-media-1` (campioni, risposte, font, brani), che resta tra gli aggiornamenti |
 | `ir/` | risposte all'impulso della tavola armonica (misurate) + `CREDITS.txt` |
+| `demo/` | brano di apertura + `CREDITS.txt`; se cambia, cambiarne il `?v=` in `js/main.js` e `sw.js` |
 | `samples/` | campioni del motore ibrido (Accurate-Salamander: 240 FLAC fino a 8 s, più 128 code `…t.flac` a un quarto della frequenza per le note fino a Fa♯4; 75 MB) + `CREDITS.txt` |
 | `test/` | test headless: `npm test` (parser MIDI/XML, battute, trasposizione, spartito, WAV, configurazioni, motore, sale, temperamenti) |
 
@@ -242,7 +243,8 @@ Copyright (C) 2026 Alessandro Del Rosso. Il codice di Pianoform è distribuito c
 
 Restano con la propria licenza i materiali di terzi: `js/vendor/` (MIT), `fonts/`,
 `samples/` e `ir/` (CC BY, vedi `CREDITS.txt`), la libreria `lib/` (`lib/LICENSES.txt`).
-Il brano di prova in `test/` (Bach, BWV 772) viene da PDMX (CC0). I font Cormorant Garamond e Inter
+Il brano di apertura (`demo/`, Chopin, Grande valse brillante op. 18) viene da PDMX, con i ritornelli scritti per esteso perché il parser
+MusicXML non li svolge; se non si scarica resta il preludio di Bach generato da `js/demo.js`. Il brano di prova in `test/` (Bach, BWV 772) viene da PDMX (CC0). I font Cormorant Garamond e Inter
 sono sotto SIL Open Font License 1.1. La libreria `lib/` non è nel repository per dimensioni.
 
 ## Crediti

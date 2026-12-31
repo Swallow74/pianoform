@@ -810,6 +810,7 @@ async function loadFile(file, opts = {}) {
         ? parseMusicXml(new TextDecoder().decode(buf))
         : parseMidi(buf);
     if (!s.notes.length) { toast('The file contains no notes'); return; }
+    if (opts.opening && (song !== opts.opening || pl.playing)) return;   // nel frattempo si suona già altro
     s.raw = s.controls.slice(); s.asIs = !!opts.asIs;      // un'esecuzione propria si risente com'è: niente pedale né guadagno aggiunti
     // Molti file usano una scala di velocità più bassa della media (trascrizioni suonate "in piano"):
     // se la mediana è bassa si amplifica, conservando le differenze relative.
@@ -820,18 +821,18 @@ async function loadFile(file, opts = {}) {
       if (g > 1) toast(`Low file velocities (average ${med}): gain ×${g.toFixed(2)}`);
     }
     const added = [applyAutoPedal(s) && 'sustain pedal', applyExpression(s) && 'expression'].filter(Boolean);
-    if (added.length) toast(`Added ${added.join(' and ')} (Settings → Sound)`);
+    if (added.length && !opts.opening) toast(`Added ${added.join(' and ')} (Settings → Sound)`);
     song = s;
     songFile = file.name; songLib = opts.lib ?? null;
     setTranspose(0, false);
     const title = opts.title || songDisplayName(s, file.name);
     songName = opts.composer ? `${opts.composer} — ${title}` : title;
-    cancelPlay();
+    if (!opts.opening) cancelPlay();          // Play già premuto sul brano di apertura: parte appena il motore è pronto
     pl.playing = false; seek(0, false);
     refreshSong();
     if (!opts.noRecent) addRecent(file.name, songName, buf, opts.asIs, !!songLib).catch((e) => console.warn('Recenti non salvati:', e));
     startCue = s.notes.find((n) => s.tracks[n.ti].on)?.start ?? null;
-    play();
+    if (!opts.opening) play();
   } catch (err) { console.error(err); toast('Cannot read the file: ' + err.message, 5000); }
 }
 
@@ -1869,3 +1870,10 @@ document.fonts?.ready.then(() => { view.resize(); fitSongTitle(); });
 view.resize();
 requestAnimationFrame(frame);
 updatePlayBtn();
+// Brano di apertura: la Grande valse brillante di Chopin (demo/CREDITS.txt). Se non arriva resta il preludio, generato dal codice.
+if (typeof urlCfg?.song !== 'string') {
+  const prelude = song, name = 'grande-valse-brillante.mxl';
+  fetch(`./demo/${name}?v=1`).then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })
+    .then(b => loadFile(new File([b], name), { opening: prelude, noRecent: true }))
+    .catch(e => console.warn('Brano di apertura non disponibile', e));
+}

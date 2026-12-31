@@ -22,7 +22,7 @@ node scripts/build.mjs
 
 # File e cartelle dell'app (whitelist: tutto il resto resta in locale).
 # rsync di dist/js e dist/index.html crea js/ e index.html nella cartella remota.
-ITEMS=(dist/index.html manifest.webmanifest dist/sw.js css dist/js fonts icons ir samples lib)
+ITEMS=(dist/index.html manifest.webmanifest dist/sw.js css dist/js fonts icons ir samples demo lib)
 for f in "${ITEMS[@]}"; do [ -e "$f" ] || { echo "Manca $f" >&2; exit 1; }; done
 
 # SSH muto con rc≠0 = socket ControlMaster rimasto indietro (vedi AGENTS.md di alextech).

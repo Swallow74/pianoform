@@ -23,7 +23,8 @@ const CORE = [
   './js/vendor/addons/shaders/CopyShader.js',
   './js/vendor/addons/shaders/LuminosityHighPassShader.js',
   './js/vendor/addons/shaders/OutputShader.js',
-  './ir/CREDITS.txt', './samples/CREDITS.txt',
+  './demo/grande-valse-brillante.mxl?v=1',
+  './ir/CREDITS.txt', './samples/CREDITS.txt', './demo/CREDITS.txt',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon.svg',
 ];
 const LOCAL = /^(localhost|127\.0\.0\.1)$/.test(self.location.hostname);   // sviluppo: i sorgenti cambiano senza cambiare ?v=

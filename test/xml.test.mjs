@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { parseMusicXml, parseXML, unzipMxl } from '../js/xml.js';
+import { isPlain } from '../js/express.js';
 
 test('Bach BWV 772: MusicXML produce un\'esecuzione coerente', () => {
   const text = readFileSync(new URL('./bach-bwv772.musicxml', import.meta.url), 'utf8');
@@ -115,4 +116,13 @@ test('staccato, corona e acciaccature', () => {
   assert.ok(Math.abs(G.end - G.start - 1.75) < 1e-6 && G.quarters === 1, 'corona: 75% in più');
   const t = page(nota('E', 0, '<grace/>') + nota('F'));
   assert.ok(t.notes[0].start === 0 && Math.abs(t.notes[1].start - 0.09) < 1e-6, 'all\'inizio del brano non si va sotto zero');
+});
+
+test('brano di apertura: ritornelli per esteso, dinamiche scritte, interpretabile', async () => {
+  const b = readFileSync(new URL('../demo/grande-valse-brillante.mxl', import.meta.url));
+  const s = parseMusicXml(await unzipMxl(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)));
+  assert.equal(s.grid.at(-1).bar, 387);
+  assert.equal(s.notes.length, 4432);
+  assert.ok(s.score.marked && isPlain(s) && !s.controls.some(c => c.cc === 64), 'pedale automatico ed Expression devono potersi applicare');
+  assert.match(`${s.score.composer} ${s.score.title}`, /Chopin.*Op\. 18/);
 });
