@@ -839,7 +839,7 @@ async function loadFile(file, opts = {}) {
 // Catalogo compatto: c=compositori, t=titoli, f=file, p=[ci,ti,fmid,fmxl,secondi,rating×10,fonte],
 // r=file sostituiti {vecchio: nuovo}, per i collegamenti già condivisi
 const LIB_SRC = ['PDMX', 'Mutopia', 'AlexTech', 'DCML', 'ASAP', 'CCARH', 'NIFC'];
-const LIB_DIR = './lib/', LIB_V = 10;    // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
+const LIB_DIR = './lib/', LIB_V = 11;    // LIB_V: `v` del catalogo, da alzare insieme quando cambia il catalogo
 const lib = { cat: null, bytes: null, rows: [], view: [], active: -1, loading: null, q: '', fmt: '0', sort: 't' };
 const libEl = $('#library'), libList = $('#libList');
 const LIB_ROW_H = 46;
