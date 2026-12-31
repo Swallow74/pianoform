@@ -7,7 +7,7 @@ Pianoforte a coda simulato nel browser, con due motori (Regolazioni → Sound en
   dal modello (temperamenti, diapason, stretch); smorzatori, mezzo pedale e risonanza
   simpatica sono calcolati dalle corde fisiche, eccitate dai campioni. Otto strati di
   velocità; livello e brillantezza sono interpolati tra gli strati (filtro a mensola
-  tarato sui campioni), le note ribattute alternano due strati e variano di poco
+  tarato sui campioni), le note ribattute ruotano tra due o tre strati, mai lo stesso due volte di fila, e variano di poco
   intonazione e livello. Sotto i campioni gravi suona anche la corda fisica, filtrata sotto
   180 Hz ("Bass body", default 300%): i campioni Salamander hanno fondamentali deboli e da soli i bassi suonano
   come note medie. Dopo 1 s il corpo cala con un T60 aggiuntivo di 30 s, altrimenti con il pedale

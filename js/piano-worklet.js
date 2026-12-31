@@ -256,7 +256,7 @@ export class PianoEngine {
     this.layLp = Array.from({ length: 5 }, () => [new Biquad('lowpass', BODY_FC, 0.5412, fs), new Biquad('lowpass', BODY_FC, 1.3066, fs)]);
     // motore ibrido: campioni per la nota, corde fisiche solo per le risonanze
     this.smp = null;
-    this.ks = Array.from({ length: KEYS }, () => ({ inst: [], ob: new Float32Array(128), obFrame: -1, energy: 0, lastT: -9 }));
+    this.ks = Array.from({ length: KEYS }, () => ({ inst: [], ob: new Float32Array(128), obFrame: -1, energy: 0, lastT: -9, lastL: -1 }));
     this.sdk = Float64Array.from({ length: KEYS }, (_, k) => 6.9 / (damperT60(k + LOW) * fs));
     this.skill = Math.exp(-6.9 / (0.1 * fs));
     this.sym = new Float32Array(128);
@@ -381,11 +381,18 @@ export class PianoEngine {
     const brT = br[j] + (br[j + 1] - br[j]) * uc;
     const s = this.ks[k];
     let li = uc < 0.5 ? j : j + 1;
-    // nota ribattuta: metà delle volte l'altro strato vicino, ricondotto allo stesso livello e timbro (round-robin)
-    if (t - s.lastT < 1.5 && Math.random() < 0.5) li = li === j ? j + 1 : j;
-    s.lastT = t;
-    // micro-variazioni a ogni colpo: ±0,5 dB, ±1 cent
-    const gdB = lvT - lv[li] + (S.kdb ? S.kdb[k] : 0) + (Math.random() * 2 - 1) * 0.5, shelf = brT - br[li];
+    // nota ribattuta: mai la stessa registrazione due volte di fila. Si pesca tra i due strati che racchiudono la velocità
+    // e il successivo più vicino, ricondotti allo stesso livello e timbro. Dal Mi♭5 in su gli strati si somigliano
+    // meno (fino a 5 dB) e il terzo non si usa; non si usa nemmeno se andrebbe alzato di oltre 6 dB (fruscio).
+    if (t - s.lastT < 1.5) {
+      const pool = [j, j + 1], far = uc < 0.5 ? j - 1 : j + 2;
+      if (m < 75 && far >= 0 && far < N.length && lvT - lv[far] < 6) pool.push(far);
+      const other = pool.filter(x => x !== s.lastL);
+      li = other[Math.floor(Math.random() * other.length)];
+    }
+    s.lastT = t; s.lastL = li;
+    // micro-variazioni a ogni colpo: ±0,5 dB, ±1 cent, ±1 dB di brillantezza
+    const gdB = lvT - lv[li] + (S.kdb ? S.kdb[k] : 0) + (Math.random() * 2 - 1) * 0.5, shelf = brT - br[li] + (Math.random() * 2 - 1);
     // accordatura: trasposizione dal campione + correzione per tasto dell'sfz Accurate + temperamento/diapason/stretch
     const cents = this.design[k].smpCents + (S.tune ? S.tune[k] : 0) + (Math.random() * 2 - 1);
     const rate = 2 ** ((m - c) / 12 + cents / 1200);

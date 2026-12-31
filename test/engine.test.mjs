@@ -86,3 +86,16 @@ test('coda dei campioni: si unisce alla fine del campione senza salti e poi si s
     assert.equal(got.alive, 0, 'a coda finita la nota si libera');
   } finally { Math.random = real; }
 });
+
+test('nota ribattuta: mai la stessa registrazione due volte di fila', () => {
+  const NL = 8, nk = 30, row = (f) => Array.from({ length: nk }, () => Array.from({ length: NL }, (_, i) => f(i)));
+  const data = row(() => new Int16Array(200));
+  for (const [k, kinds] of [[60, 3], [84, 2]]) {
+    const eng = new PianoEngine(fs, { design: designAll(DEFAULTS, fs), params: { velCurve: 1, maxVoices: 64, engine: 'hybrid' } });
+    eng.smp = { noms: [16, 32, 48, 64, 80, 96, 112, 127], lv: row(i => -30 + 3 * i), br: row(i => -30 + 2 * i), fc: Array(nk).fill(1500), data };
+    const s = eng.ks[k - 21], used = [];
+    for (let i = 0; i < 200; i++) { eng.sampleOn(k - 21, 75, i * 0.2); used.push(data[(k - 21) / 3].indexOf(s.inst.at(-1).buf)); }
+    for (let i = 1; i < used.length; i++) assert.notEqual(used[i], used[i - 1], `nota ${k}, colpo ${i}`);
+    assert.equal(new Set(used).size, kinds, `nota ${k}: strati ${[...new Set(used)]}`);
+  }
+});

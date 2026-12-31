@@ -842,15 +842,90 @@ async function libLoad() {
 }
 const deaccLite = (s) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
+// Termini italiani → come compaiono nei titoli, quasi tutti in inglese, francese o tedesco (inizio di parola)
+const LIB_IT = Object.entries({
+  'notturno notturni': 'nocturn|nachtstuck',
+  'valzer': 'waltz|walzer|vals',
+  'preludio preludi': 'prelud|praelud|pralud',
+  'marcia marce': 'march|marsch',
+  'studio studi': 'etud|study|studies',
+  'minuetto minuetti': 'minuet|menuet',
+  'fuga fughe': 'fug',
+  'invenzione invenzioni': 'inventi',
+  'ninna nanna ninnananna': 'lullab|berceuse|wiegenlied|cradle',
+  'polacca polacche': 'polona|polonez',
+  'rapsodia rapsodie': 'rhapsod',
+  'sonata sonate': 'sonat',
+  'sinfonia sinfonie': 'symphon',
+  'concerto concerti': 'concert|konzert',
+  'danza danze': 'danc|dans|tanz',
+  'canzone canzoni': 'song|chanson',
+  'inno inni': 'hymn|ode\\b',
+  'gioia': 'joy|freude',
+  'natale natalizio natalizia natalizi natalizie': 'christmas|noel|weihnacht',
+  'chiaro': 'moonlight|clair|mondschein',
+  'luna': 'moon|lune|mond',
+  'notte notti': 'night|nacht|nuit',
+  'sogno sogni': 'dream|reverie|traum',
+  'stagione stagioni': 'season|saisons',
+  'primavera': 'spring|printemps|fruhling',
+  'estate': 'summer',
+  'autunno': 'autumn|automne|herbst',
+  'inverno': 'winter|hiver',
+  'quattro': 'four',
+  'lago': 'lake',
+  'cigno cigni': 'swan|cygne',
+  'schiaccianoci': 'nutcracker|nussknacker',
+  'volo': 'flight',
+  'calabrone': 'bumble',
+  'farfalla farfalle': 'butterfl|papillon',
+  'nuziale': 'wedding|bridal|hochzeit',
+  'funebre': 'funer|trauer',
+  'turca turco': 'turk|turq',
+  'ungherese ungheresi': 'hungar|ungar|hongr',
+  'bambini bambino': 'child|kinder|enfant',
+  'improvviso improvvisi': 'impromptu',
+  'ballata ballate': 'ballad',
+  'barcarola': 'barcarol',
+  'carnevale': 'carnival|carnaval',
+  'serenata serenate': 'serenad|standchen',
+  'romanza romanze': 'romanc',
+  'fantasia fantasie': 'fantas|fantais|phantas',
+  'mazurca mazurche': 'mazur',
+  'sarabanda': 'saraband',
+  'gavotta gavotte': 'gavott',
+  'giga': 'gigue',
+  'siciliana': 'sicilien',
+  'ouverture': 'overture',
+  'tema': 'theme|thema',
+  'variazione variazioni': 'variation',
+  'patetica': 'pathet',
+  'elisa': 'elise',
+  'tradizionale tradizionali popolare popolari': 'tradition|folk',
+  'maggiore': 'major|majeur|dur\\b',
+  'minore': 'minor|mineur|moll\\b',
+  'ciaikovski ciaikovskij ciajkovskij cajkovskij': 'tchaik|chaik',
+  'rachmaninov': 'rachmanin',
+  'haendel': 'handel',
+  'musorgskij': 'mussorgsk',
+}).flatMap(([it, re]) => it.split(' ').map((w) => [w, new RegExp(`\\b(?:${re})`)]));
+const LIB_STOP = new Set('di del dei della delle dello degli il lo la le gli per al alla alle allo'.split(' '));
+// parole cercate, ciascuna con la sua traduzione: vale la parola intera o, mentre si scrive, da 5 lettere in su
+function libTokens(q) {
+  const toks = deaccLite(q.trim()).split(/\s+/).filter(Boolean).map((t) =>
+    ({ t, re: (LIB_IT.find(([w]) => w === t) || (t.length > 4 && LIB_IT.find(([w]) => w.startsWith(t))) || [])[1] }));
+  return toks.some((k) => k.re) ? toks.filter((k) => k.re || !LIB_STOP.has(k.t)) : toks;   // «chiaro di luna»: «di» non conta
+}
+
 function libApply() {
   if (!lib.cat) return;
-  const toks = deaccLite(lib.q.trim()).split(/\s+/).filter(Boolean);
+  const toks = libTokens(lib.q);
   const fmt = lib.fmt;
   let rows = lib.rows.filter((r) => {
     const p = r.p;
     if (fmt === '1' && p[2] < 0) return false;
     if (fmt === '2' && p[3] < 0) return false;
-    return toks.every((t) => r.hay.includes(t));
+    return toks.every(({ t, re }) => r.hay.includes(t) || re?.test(r.hay));
   });
   const { c, t } = lib.cat;
   const cmpTitle = (a, b) => t[a.p[1]].localeCompare(t[b.p[1]]) || c[a.p[0]].localeCompare(c[b.p[0]]);
