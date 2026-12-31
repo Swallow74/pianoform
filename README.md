@@ -95,9 +95,10 @@ Debussy, per esempio, si usa solo il sostenuto.
 
 **Sostenuto automatico**: molti MIDI non contengono i dati del pedale (è il caso di
 `Arabesque1_Mutopia.mid` e `Gymnopedie No.1.mid`), e senza sustain il brano suona
-secco e scollegato. In quel caso il pedale viene ricavato dalle note: scende
-all'attacco e risale poco dopo l'ultima nota. Si disattiva dal cursore
-"Sostenuto automatico" (Regolazioni → Suono); sui file che hanno già i dati del
+secco e scollegato. In quel caso il pedale viene ricavato dall'armonia (`autoPedal` in
+`js/midi.js`): si alza subito dopo l'attacco quando cambia il basso o le note si
+impasterebbero, e torna giù 0,2 s dopo; scale veloci e pause restano senza pedale.
+Si disattiva dal cursore "Sostenuto automatico" (Regolazioni → Suono); sui file che hanno già i dati del
 pedale non viene mai applicato.
 
 ## Interpretazione
@@ -107,16 +108,24 @@ Quasi tutta la libreria è scritta a velocità unica e a tempo di metronomo. **E
 
 1. **Analisi**: la melodia è la nota più acuta di ogni attacco, se non riempie sotto una nota tenuta; le frasi si tagliano
    dove la melodia respira (nota lunga, pausa, inizio di battuta) cercando lunghezze regolari.
-2. **Dinamica**: arco della frase, melodia sopra il resto, note acute e tempi forti un po' più in evidenza. Si somma alle
-   dinamiche scritte. Ampiezze tarate sulle esecuzioni registrate della libreria.
+2. **Dinamica**: arco della frase, melodia sopra il resto e più forte dove sale, accompagnamento che cresce verso l'acuto,
+   accordi pieni più forti, tempi forti appena segnati. Si somma alle dinamiche scritte.
 3. **Articolazione**: melodia legata, note ribattute staccate, respiro a fine frase. Staccato e pause scritti restano.
-4. **Tempo**: la frase scorre al centro e rallenta alla fine, il brano rallenta sulle ultime due battute; note, pedale e
+4. **Tempo**: la frase scorre al centro e rallenta alla fine, l'ultima nota prima di ogni battuta si fa aspettare un
+   po', il brano rallenta sulle ultime due battute; note, pedale e
    battute si spostano insieme. In un accordo la melodia parte per prima, il resto la segue di 5-15 ms.
 
 Un brano è "piatto" se ha le battute e se quasi ogni nota ha la velocità della precedente nella sua traccia: esecuzioni
 registrate e registrazioni proprie restano intatte. Se il file cambia già tempo spesso, il punto 4 si salta; si salta anche
 in modalità Aspetta e col metronomo. Niente numeri casuali: stesso brano, stessa esecuzione, anche nell'export WAV.
 Lo spartito si impagina sempre sui valori scritti.
+
+**Taratura.** Le ampiezze di dinamica, tempo e pedale sono ricavate dalle misure sul
+[Vienna 4x22 Piano Corpus](https://github.com/CPJKU/vienna4x22) (W. Goebl, CC BY 4.0): quattro brani, 22 pianisti ciascuno,
+ogni nota suonata abbinata a quella scritta. Nel repo entrano solo i numeri ricavati, non i dati. Per rifare il confronto:
+`node --import ./test/register.mjs scripts/compare-vienna.mjs <cartella vienna4x22>`. Somiglianza alla media dei 22 (tra
+parentesi quella di un singolo pianista): dinamica 0,76 (0,87), tempo 0,49 (0,88); accordo sul pedale 74% (74%). Prima della
+taratura: 0,57, 0,32 e 46%.
 
 ## Suonare
 

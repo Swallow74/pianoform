@@ -86,3 +86,12 @@ test('MIDI a velocità unica: piatto', () => {
   const s = parseMidi(new Uint8Array([0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96, 0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, ev.length, ...ev]).buffer);
   assert.equal(express(s, 0.6), true);
 });
+
+test('la nota che porta alla battuta nuova si fa aspettare', () => {
+  // crome uguali, 12 battute di 4/4: nessuna pausa, nessuna nota lunga
+  const s = finalize(Array.from({ length: 96 }, (_, i) => ({ k: 72 + [0, 2, 4, 5, 7, 5, 4, 2][i % 8], v: 64, start: i * 0.25, end: i * 0.25 + 0.25, tr: 0 })), [], [{ id: 0, name: 'R' }]);
+  s.grid = gridOf(Array.from({ length: 12 }, (_, i) => ({ q: i * 4, len: 4, num: 4, den: 4, no: i + 1 })), q => q * 0.5);
+  assert.equal(express(s, 1), true);
+  const len = (i) => s.notes[i + 1].start - s.notes[i].start;
+  for (let b = 0; b < 9; b++) assert.ok(len(b * 8 + 7) > len(b * 8 + 6) * 1.08, `battuta ${b + 1}: ${len(b * 8 + 6).toFixed(3)} poi ${len(b * 8 + 7).toFixed(3)}`);
+});

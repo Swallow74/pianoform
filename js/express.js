@@ -9,6 +9,10 @@ import { oneKey } from './midi.js?v=64';
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1] || 0; };
 
+// ampiezze al 100%: tempo (frazioni della durata) e dinamica (punti di velocità)
+const T = { arch: 0.07, breath: 0.09, bar: 0.12 };
+const V = { arc: 10, high: 4, busy: 1, metre: 2, sing: 6, climb: 1.2, end: 2, under: -14, reg: 8, bass: 7, chord: 3.5 };
+
 // ---------- tempo scritto ↔ tempo suonato ----------
 function interp(xs, ys, x) {
   const n = xs.length - 1;
@@ -86,31 +90,46 @@ function findPhrases(mel, grid, endT) {
 }
 
 // ---------- tempo ----------
-// Ogni frase scorre un po' al centro e respira alla fine; il brano rallenta sulle ultime due battute.
-// Senza il rallentando finale la durata resta quella scritta. Se il file cambia già tempo spesso, non si tocca.
-function makeWarp(grid, phrases, mel, a) {
-  const lens = grid.map((_, i) => beatLen(grid, i));
+// Tre gesti, con le ampiezze misurate su 22 pianisti (scripts/compare-vienna.mjs): la frase scorre al centro e si
+// allarga ai due capi, gli ultimi due movimenti respirano, la nota che porta alla battuta nuova si fa aspettare.
+// Il brano rallenta sulle ultime due battute; a parte questo la durata resta quella scritta.
+// Se il file cambia già tempo spesso, non si tocca.
+function makeWarp(grid, groups, phrases, mel, a) {
+  const lens = grid.map((_, i) => beatLen(grid, i)), last = grid.length - 1;
   let moves = 0;
-  for (let i = 1; i < lens.length; i++) if (Math.abs(lens[i] / lens[i - 1] - 1) > 0.01) moves++;
+  for (let i = 1; i <= last; i++) if (Math.abs(lens[i] / lens[i - 1] - 1) > 0.01) moves++;
   if (moves > lens.length * 0.1) return null;
   const f = lens.map(() => 1);
   for (const p of phrases) {
     const t0 = mel[p.from].s0, i1 = beatAt(grid, p.end - 0.03);
-    for (let i = Math.max(0, beatAt(grid, t0 + 0.02)); i <= i1; i++) f[i] = 1 - 0.03 * a * Math.sin(Math.PI * clamp((grid[i].t - t0) / (p.end - t0), 0, 1));
-    const slow = a * (0.06 + 0.14 * p.str);
-    if (i1 >= 0) f[i1] += slow;
-    if (i1 > 0) f[i1 - 1] += slow / 2;
+    for (let i = Math.max(0, beatAt(grid, t0 + 0.02)); i <= i1; i++) f[i] = 1 - T.arch * a * Math.sin(Math.PI * clamp((grid[i].t + lens[i] / 2 - t0) / (p.end - t0), 0, 1));
+    for (let i = Math.max(0, i1 - 1); i <= i1; i++) f[i] += a * T.breath * (0.3 + 0.7 * p.str);
   }
-  const k = lens.reduce((s, l) => s + l, 0) / lens.reduce((s, l, i) => s + l * f[i], 0);
+  // nodi: i movimenti e, prima di ogni battuta, l'ultimo attacco
+  const knots = [];
+  let g = 0;
+  grid.forEach((b, i) => {
+    const end = i < last ? grid[i + 1].t : b.t + lens[i];
+    if (end - b.t < 1e-4) return;
+    knots.push({ t: b.t, d: end - b.t, i, f: f[i] });
+    if (i === last || grid[i + 1].beat) return;
+    while (g + 1 < groups.length && groups[g + 1].t < end - 0.02) g++;
+    const t = groups[g].t, k = knots[knots.length - 1];
+    if (t > end - 0.03 || t < b.t - 0.02) return;                          // nessun attacco in quel movimento
+    if (t > b.t + 0.02) { k.d = t - b.t; knots.push({ t, d: end - t, i, f: f[i] }); }
+    knots[knots.length - 1].f += a * T.bar;
+  });
+  const k = knots.reduce((s, n) => s + n.d, 0) / knots.reduce((s, n) => s + n.d * n.f, 0);
   const fin = Math.max(0, beatAt(grid, mel[mel.length - 1].s0 + 0.02)), span = Math.min(fin, 2 * grid[fin].of);
-  for (let i = fin - span; i < f.length; i++) f[i] = Math.max(f[i], 1 + 0.35 * a * Math.min(1, span ? (i - fin + span) / span : 1) ** 2);
   const written = [], played = [];
   let t = grid[0].t;
-  grid.forEach((b, i) => {
-    if (!i || b.t > written[written.length - 1] + 1e-4) { written.push(b.t); played.push(t); }
-    t += (i + 1 < grid.length ? grid[i + 1].t - b.t : lens[i]) * f[i] * k;
-  });
-  written.push(grid[grid.length - 1].t + lens[lens.length - 1]); played.push(t);
+  for (const n of knots) {
+    written.push(n.t); played.push(t);
+    const close = n.i < fin - span ? 0 : 1 + 0.35 * a * Math.min(1, span ? (n.i - fin + span) / span : 1) ** 2;
+    t += n.d * Math.max(n.f, close) * k;
+  }
+  const e = knots[knots.length - 1];
+  written.push(e.t + e.d); played.push(t);
   return { written, played };
 }
 
@@ -130,7 +149,7 @@ export function express(song, amount, timing = true) {
     dynamics(groups, phrases, mel, grid0, a);
     articulate(N, phrases, mel, a);
     if (timing) {
-      song.warp = makeWarp(grid0, phrases, mel, a);
+      song.warp = makeWarp(grid0, groups, phrases, mel, a);
       for (const { notes, melody } of groups) {                          // la melodia parte per prima, il resto la segue di pochi millesimi
         if (!melody) continue;
         const rest = notes.filter(n => n.k !== melody.k).sort((x, y) => y.k - x.k);
@@ -150,9 +169,9 @@ export function express(song, amount, timing = true) {
   return on;
 }
 
-// Arco della frase, note acute un po' più forti, tempi forti, melodia sopra il resto; le frasi più acute e più fitte
-// stanno un gradino sopra le altre. Ampiezze tarate sulle esecuzioni registrate della libreria (deviazione standard
-// della melodia ≈ 13, melodia sopra il resto ≈ 8-12): al 100% ci si arriva vicino.
+// Arco della frase, melodia sopra il resto e più forte dove sale, accompagnamento che cresce verso l'acuto, accordi
+// pieni più forti, tempi forti appena segnati; le frasi più acute e più fitte stanno un gradino sopra le altre.
+// Pesi ricavati dai 22 pianisti di Vienna 4x22 con una regressione provata ogni volta sul brano escluso.
 function dynamics(groups, phrases, mel, grid, a) {
   const avg = (l) => l.reduce((s, n) => s + n.v0, 0) / (l.length || 1);
   const sung = new Set(mel), others = groups.flatMap(g => g.notes.filter(n => !sung.has(n)));
@@ -161,19 +180,21 @@ function dynamics(groups, phrases, mel, grid, a) {
   const ends = new Set(phrases.map(p => mel[p.to]));
   const z = (l) => { const m = l.reduce((s, x) => s + x, 0) / l.length, d = Math.sqrt(l.reduce((s, x) => s + (x - m) ** 2, 0) / l.length); return l.map(x => clamp((x - m) / (d || 1), -1.5, 1.5)); };
   const high = z(mid), busy = z(phrases.map(p => (p.to - p.from + 1) / (p.end - mel[p.from].s0 || 1)));
+  const size = (g) => Math.min(3, Math.log2(g.notes.length)), full = groups.reduce((s, g) => s + size(g), 0) / groups.length;
   let q = 0;
-  for (const { t, notes, melody } of groups) {
+  for (const g of groups) {
+    const { t, notes, melody } = g;
     while (q + 1 < phrases.length && phrases[q].end <= t + 0.012) q++;
     const p = phrases[q], t0 = mel[p.from].s0, x = clamp((t - t0) / (p.end - t0 || 1), 0, 1);
-    const arc = 4 * high[q] + 2 * busy[q] + 18 * (Math.sin(Math.PI / 2 * (x < 0.62 ? x / 0.62 : (1 - x) / 0.38)) - 0.6);
-    const g = beatAt(grid, t + 0.02), onBeat = g >= 0 && t - grid[g].t < 0.03;
-    const metre = !onBeat ? -3 : !grid[g].beat ? 5 : grid[g].of === 4 && grid[g].beat === 2 ? 2.5 : 0;
+    const arc = V.high * high[q] + V.busy * busy[q] + V.arc * (Math.sin(Math.PI / 2 * (x < 0.62 ? x / 0.62 : (1 - x) / 0.38)) - 0.6);
+    const b = beatAt(grid, t + 0.02), onBeat = b >= 0 && t - grid[b].t < 0.03;
+    const metre = (!onBeat ? -0.6 : !grid[b].beat ? 1 : grid[b].of === 4 && grid[b].beat === 2 ? 0.5 : 0) * V.metre;
     const low = notes.reduce((m, n) => n.k < m.k ? n : m);
     for (const n of notes) {
-      const part = n.k === melody?.k ? 5 * balance + clamp((n.k - mid[q]) * 0.8, -9, 9) - (ends.has(melody) ? 6 : 0)
-        : -balance * (n === low && n.k < 52 && onBeat ? 5 : 10);                            // il basso sostiene, il ripieno sta sotto
+      const part = n.k === melody?.k ? V.sing * balance + clamp((n.k - mid[q]) * V.climb, -11, 11) - (ends.has(melody) ? V.end : 0)
+        : balance * (clamp(V.under + V.reg * (n.k - 60) / 12, -24, -5) + (n === low && n.k < 52 ? V.bass : 0));
       const v = Math.min(n.v0, 96);                                                          // in alto serve spazio, nel piano l'escursione si stringe
-      n.v = Math.round(clamp(n.v0 + a * (v - n.v0 + (arc + metre + part) * Math.min(1, v / 80)), 8, 127));
+      n.v = Math.round(clamp(n.v0 + a * (v - n.v0 + (arc + metre + part + V.chord * (size(g) - full)) * Math.min(1, v / 80)), 8, 127));
     }
   }
 }

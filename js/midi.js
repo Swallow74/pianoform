@@ -206,10 +206,6 @@ export function transposeSong(song, st) {
   song.transpose = st;
 }
 
-// Pedale di sostenuto automatico: molti MIDI (soprattutto di Internet) non contengono
-// i dati del pedale, e senza sustain il brano suona "secco" e scollegato.
-// Lo si ricava dalle note: il pedale scende quando comincia a suonare e risale poco
-// dopo l'ultima nota, come fa un pianista.
 // Scrittore SMF (formato 1): traccia 0 = tempo, traccia 1 = esecuzione.
 // events: [{t, type:'on'|'off'|'cc', k?, cc?, v}], t in secondi.
 export function writeMidi(events, { bpm = 120, name = 'Pianoform' } = {}) {
@@ -243,19 +239,68 @@ export function writeMidi(events, { bpm = 120, name = 'Pianoform' } = {}) {
   return out;
 }
 
-export function autoPedal(notes, delay = 0.14) {
-  const pts = [];
-  for (const n of notes) { pts.push([n.start, 1]); pts.push([n.end, -1]); }
-  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);   // a parità di tempo chiude prima
-  const evs = [];
-  let held = 0, down = false, upAt = Infinity;
-  for (const [t, d] of pts) {
-    if (upAt <= t) { evs.push({ t: upAt, cc: 64, v: 0, auto: true }); down = false; upAt = Infinity; }
-    held += d;
-    if (d > 0 && held === 1 && !down) { evs.push({ t: Math.max(0, t - 0.015), cc: 64, v: 127, auto: true }); down = true; }
-    else if (d < 0 && held === 0 && down) upAt = t + delay;
+// Pedale di sostenuto automatico: molti MIDI (soprattutto di Internet) non contengono
+// i dati del pedale, e senza sustain il brano suona "secco" e scollegato.
+// Lo si ricava dall'armonia: si divide il brano in tratti che possono risuonare insieme (programmazione dinamica: ogni
+// cambio costa, meno se cambia il basso o se cade su un movimento; costano anche i semitoni e i toni che si
+// impastano, di più in basso). Al cambio il pedale sale appena dopo l'attacco e torna giù circa 0,2 s dopo, come
+// misurato sui pianisti (scripts/compare-vienna.mjs). I tratti troppo brevi, cioè le scale, restano senza pedale.
+// notes: [{ start, end, k }]; grid (facoltativa): i movimenti, vedi beats.js.
+export function autoPedal(notes, grid) {
+  const UP = 0.02, GAP = 0.2, DRY = 0.3, LONG = 5, TAIL = 0.14;
+  const groups = [];
+  for (const n of notes.filter(n => n.end > n.start).sort((a, b) => a.start - b.start || a.k - b.k)) {
+    const g = groups[groups.length - 1];
+    if (g && n.start - g.t < 0.03) g.notes.push(n); else groups.push({ t: n.start, notes: [n] });
   }
-  if (down) evs.push({ t: upAt === Infinity ? (pts.length ? pts[pts.length - 1][0] + delay : 0) : upAt, cc: 64, v: 0, auto: true });
-  evs.sort((a, b) => a.t - b.t);
+  if (!groups.length) return [];
+  let end = 0, bass = Infinity, b = 0;
+  for (const g of groups) {
+    const low = g.notes[0].k;
+    g.rest = g.t - end > 0.05; g.before = end;                               // silenzio prima di questo attacco
+    for (const n of g.notes) end = Math.max(end, n.end);
+    const isBass = low <= bass + 5;
+    g.bass = isBass && low < 60 && low % 12 !== bass % 12;
+    if (isBass || g.rest) bass = low; else bass += 0.5;                      // un basso lontano nel tempo si dimentica
+    g.beat = 0;
+    if (grid?.length) {
+      while (b + 1 < grid.length && grid[b + 1].t <= g.t + 0.02) b++;
+      if (Math.abs(grid[b].t - g.t) < 0.03) g.beat = grid[b].beat ? 0.4 : 0.8;
+    }
+  }
+  // stridore tra una nota nuova e una che ormai solo il pedale terrebbe
+  const clash = (n, h) => {
+    const d = Math.abs(n.k - h.k);
+    return d < 1 || d > 2 || h.end > n.start + 0.03 ? 0 : (d === 1 ? 1 : 0.5) * Math.max(0.15, Math.min(1, (84 - Math.min(n.k, h.k)) / 24));
+  };
+  const m = groups.length, best = new Float64Array(m + 1).fill(Infinity), from = new Int32Array(m + 1);
+  best[0] = 0;
+  for (let i = 0; i < m; i++) {
+    const first = groups[i], held = [];
+    const enter = best[i] + (i && !first.rest ? Math.max(0.1, 1.8 - (first.bass ? 1.5 : 0) - first.beat) : 0);
+    let blur = 0;
+    for (let j = i; j < m && blur < 12; j++) {
+      const g = groups[j];
+      if (j > i && (g.rest || g.t - first.t > LONG)) break;
+      if (j > i && g.bass) blur += 0.8;
+      for (const n of g.notes) for (const h of held) blur += clash(n, h);
+      held.push(...g.notes);
+      const cost = enter + blur + ((groups[j + 1]?.t ?? end) - first.t < DRY ? 0.5 : 0);
+      if (cost < best[j + 1]) { best[j + 1] = cost; from[j + 1] = i; }
+    }
+  }
+  const evs = [];
+  let down = false;
+  const put = (t, v) => { evs.push({ t: Math.max(0, t), cc: 64, v, auto: true }); down = v > 0; };
+  const starts = [];
+  for (let j = m; j > 0; j = from[j]) starts.unshift(from[j]);
+  starts.forEach((i, s) => {
+    const g = groups[i], len = (groups[starts[s + 1]]?.t ?? end) - g.t;
+    if (down) put(g.rest ? Math.min(g.before + TAIL, g.t - 0.03) : g.t + UP, 0);
+    if (len < DRY) return;
+    // si riabbassa finché il basso è ancora sotto le dita
+    put(g.rest || !i ? g.t - 0.015 : g.t + Math.max(UP + 0.01, Math.min(UP + GAP, 0.6 * (g.notes[0].end - g.t), 0.5 * len)), 127);
+  });
+  if (down) put(end + TAIL, 0);
   return evs;
 }

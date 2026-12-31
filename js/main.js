@@ -1021,7 +1021,7 @@ function applyAutoPedal(s) {
   const raw = s.raw || s.controls0 || s.controls;
   const haPedale = s.asIs || raw.some((c) => c.cc === 64);
   if (haPedale || !(P.autoPedal ?? 1) || s.notes.length < 4) { s.controls0 = raw.slice(); return 0; }
-  const evs = autoPedal(s.notes.filter((n) => !n.short && !n.grace).map((n) => ({ start: n.s0, end: n.e0 })));   // lo staccato non chiama il pedale
+  const evs = autoPedal(s.notes.filter((n) => !n.short && !n.grace).map((n) => ({ start: n.s0, end: n.e0, k: n.k })), s.grid0 ?? s.grid);   // lo staccato non chiama il pedale
   s.controls0 = [...raw, ...evs].sort((a, b) => a.t - b.t);
   return evs.length;
 }

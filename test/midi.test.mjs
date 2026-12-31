@@ -88,11 +88,38 @@ test('writeMidi → parseMidi: round-trip', () => {
   assert.ok(Math.abs(s.controls[0].t - 1) < 0.01);
 });
 
+// stato del pedale all'istante t
+const pedalAt = (evs, t) => evs.reduce((v, e) => e.t <= t ? e.v : v, 0);
+const chord = (t, len, ...ks) => ks.map(k => ({ start: t, end: t + len, k }));
+
 test('autoPedal genera sustain quando manca', () => {
-  const evs = autoPedal([{ start: 0.2, end: 1 }, { start: 0.5, end: 1.5 }]);
+  const evs = autoPedal([{ start: 0.2, end: 1, k: 60 }, { start: 0.5, end: 1.5, k: 64 }]);
   assert.equal(evs[0].cc, 64);
   assert.equal(evs[0].v, 127);
   assert.ok(evs.some(e => e.v === 0 && e.t > 1.5));
+  assert.deepEqual(autoPedal([]), []);
+});
+
+test('autoPedal cambia a ogni armonia, subito dopo l\'attacco', () => {
+  const evs = autoPedal([[48, 64, 67], [43, 62, 71], [45, 60, 64], [41, 60, 69]].flatMap((c, i) => chord(i, 1, ...c)));
+  for (let i = 0; i < 4; i++) {
+    assert.equal(pedalAt(evs, i + 0.6), 127, `accordo ${i}: pedale giù`);
+    if (!i) continue;
+    assert.equal(pedalAt(evs, i + 0.005), 127, 'lega l\'accordo prima');
+    assert.equal(pedalAt(evs, i + 0.1), 0, 'poi lo pulisce');
+  }
+  assert.equal(pedalAt(evs, 5), 0);
+});
+
+test('autoPedal tiene gli arpeggi, lascia asciutte le scale e le pause', () => {
+  const arp = [48, 55, 60, 64, 67, 72, 67, 64].map((k, i) => ({ start: i * 0.15, end: i * 0.15 + 0.15, k }));
+  assert.equal(autoPedal(arp).length, 2, 'un accordo solo, una pedalata');
+  const run = autoPedal([48, 50, 52, 53, 55, 57, 59, 60, 59, 57, 55, 53, 52, 50].map((k, i) => ({ start: i * 0.12, end: i * 0.12 + 0.12, k })));
+  let wet = 0;
+  for (let t = 0; t < 1.6; t += 0.02) if (pedalAt(run, t)) wet += 0.02;
+  assert.ok(wet < 0.6, `scala nel basso: pedale giù per ${wet.toFixed(2)} s su 1,6`);
+  const rest = autoPedal([...chord(0, 1, 48, 64), ...chord(3, 1, 48, 64)]);
+  assert.equal(pedalAt(rest, 2), 0, 'nella pausa il pedale è su');
 });
 
 test('finalize chiude le ribattute della stessa nota', () => {
