@@ -69,7 +69,7 @@ I font sono locali (`fonts/`, OFL): la CSP di alextech.ai non ammette CDN.
 | `js/audio.js` | grafo: corde → tre tavole misurate + diretto → sala → master → limitatore |
 | `js/halls.js` | quattro sale calcolate × quattro posti (Settings → Room → Hall): sorgenti immagine per le prime riflessioni, coda dalla teoria statistica (Eyring, Barron); rapporto diretto/riverbero dato dal calcolo. Default: la sala semplice di `audio.js` |
 | `js/midi.js` | parser MIDI (formato 0/1/2), normalizzazione delle velocità e scrittore SMF per l'export delle esecuzioni |
-| `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con righi, accordi, legature, tempi, dinamiche e forcelle, sforzati, accenti, staccato, acciaccature e corone |
+| `js/xml.js` | parser MusicXML (score-partwise 3.x/4.0) con mini-tokenizzatore autonomo: spartiti con ritornelli, finali e rimandi (D.C., D.S., Coda, Fine) svolti, righi, accordi, legature, tempi, dinamiche e forcelle, sforzati, accenti, staccato, acciaccature e corone |
 | `js/score.js` | spartito scorrevole: `engrave()` decide righi, alterazioni (valide fino alla stanghetta), accordi e travature; `ScoreView` disegna chiavi, armatura, battute e note attive in colore; clic = vai lì |
 | `js/beats.js` | griglia delle battute (`song.grid`: istante, battuta, movimento), da MIDI metrici e MusicXML; usata da spartito, metronomo, battuta a vuoto e contatore |
 | `js/express.js` | interpretazione dei brani piatti ("Expression"): melodia, frasi, dinamica, articolazione, tempo. Le note tengono i valori scritti (`s0`, `e0`, `v0`) accanto a quelli suonati (`start`, `end`, `v`, `lag`) |
@@ -203,6 +203,9 @@ campionata arriva dopo 3 s invece di 28. Uno strato che non si scarica viene rit
 - **Spartito**: pulsante "Score"; chiavi, armatura, stanghette e travature da MusicXML e dai MIDI
   a tempo (le esecuzioni libere mostrano solo le note). Clic = vai al punto, trascina o rotella =
   scorri; dopo 4 s torna a seguire la musica.
+- **Ritornelli** (MusicXML): `playOrder` in `js/xml.js` mette le battute nell'ordine in cui si suonano, e spartito, contatore e
+  durata seguono quell'ordine. Senza segno d'inizio si riparte dalla fine del ritornello precedente; dopo un D.C. o un D.S. i
+  ritornelli non si ripetono e si prende l'ultimo finale. Alla ripresa tornano tempo, tonalità e dinamica scritti in quel punto.
 - **Sezione A-B**: A segna l'inizio, B la fine e mette in ripetizione; il pulsante
   loop alterna spento → tutto il brano → A-B. "Speed up at every loop" alza il tempo a ogni giro fino al 100%.
 - **Trasposizione** (±12 semitoni) del brano, armatura compresa; si azzera al brano successivo.
@@ -243,8 +246,8 @@ Copyright (C) 2026 Alessandro Del Rosso. Il codice di Pianoform è distribuito c
 
 Restano con la propria licenza i materiali di terzi: `js/vendor/` (MIT), `fonts/`,
 `samples/` e `ir/` (CC BY, vedi `CREDITS.txt`), la libreria `lib/` (`lib/LICENSES.txt`).
-Il brano di apertura (`demo/`, Chopin, Grande valse brillante op. 18) viene da PDMX, con i ritornelli scritti per esteso perché il parser
-MusicXML non li svolge; se non si scarica resta il preludio di Bach generato da `js/demo.js`. Il brano di prova in `test/` (Bach, BWV 772) viene da PDMX (CC0). I font Cormorant Garamond e Inter
+Il brano di apertura (`demo/`, Chopin, Grande valse brillante op. 18) viene da PDMX, con i ritornelli e due trilli scritti per esteso
+(i trilli il parser MusicXML non li svolge); se non si scarica resta il preludio di Bach generato da `js/demo.js`. Il brano di prova in `test/` (Bach, BWV 772) viene da PDMX (CC0). I font Cormorant Garamond e Inter
 sono sotto SIL Open Font License 1.1. La libreria `lib/` non è nel repository per dimensioni.
 
 ## Crediti

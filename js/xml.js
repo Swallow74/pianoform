@@ -1,7 +1,7 @@
 // Parser MusicXML (score-partwise 3.x/4.0) → stesso oggetto "song" di js/midi.js.
 // Mini-tokenizzatore XML autonomo (niente DOMParser): funziona sia nel browser sia in
 // node, così i test girano senza dipendenze. Supporta: divisions anche in corso d'opera,
-// battute, righi/voci, accordi (<chord/>), legature (<tie>), pause, backup/forward,
+// battute, ritornelli e rimandi, righi/voci, accordi (<chord/>), legature (<tie>), pause, backup/forward,
 // acciaccature, <sound tempo>, <transpose> cromatico, <part-name>. Segni d'espressione:
 // dinamiche e forcelle (o la velocità propria della nota, se c'è), sforzati, accenti, staccato, corone.
 
@@ -112,6 +112,109 @@ function dynamicsOf(marks, wedges, staff) {
   return at;
 }
 
+// ---------- ordine di esecuzione ----------
+// "1, 3" → [1, 3], "1-3" → [1, 2, 3]
+const voltaNums = (s = '') => s.split(',').flatMap(x => {
+  const [a, b = a] = x.split('-').map(y => parseInt(y));
+  return a > 0 && b >= a && b < 100 ? Array.from({ length: b - a + 1 }, (_, k) => a + k) : [];
+});
+
+// Indici delle battute nell'ordine in cui si suonano: ritornelli, finali, D.C., D.S., Coda e Fine.
+// Dopo un D.C. o un D.S. i ritornelli non si ripetono e si prende l'ultimo finale (salvo after-jump).
+// parts: le battute di ogni parte; i segni possono stare anche in una parte sola.
+export function playOrder(parts) {
+  const ms = [], segni = [], code = [];
+  let voltas = [];                   // finali: { nums, a, b }, da battuta a battuta
+  for (const measures of parts) {
+    const vs = [];
+    let v = null;
+    measures.forEach((me, i) => {
+      const m = ms[i] ??= {}, bl = kids(me, 'barline'), ends = bl.flatMap(b => kids(b, 'ending'));
+      const open = ends.filter(e => e.a.type === 'start').pop();
+      let back = false;
+      for (const r of bl.flatMap(b => kids(b, 'repeat'))) {
+        if (r.a.direction === 'forward') m.fwd = true;
+        else { back = true; m.back = Math.max(2, Math.min(32, +r.a.times || 2)); m.again ||= r.a['after-jump'] === 'yes'; }
+      }
+      if (open && !(v && v.no === open.a.number)) vs.push(v = { no: open.a.number, nums: voltaNums(open.a.number), a: i, b: i });
+      if (v) v.b = i;
+      else if (i && me.a.number === '1' && parseInt(measures[i - 1].a.number) > 1) m.first = true;   // la numerazione riparte: altro movimento
+      if (back || ends.some(e => e.a.type !== 'start' && (!open || e.a.number === open.a.number))) v = null;
+      for (const e of kids(me)) {
+        const a = (e.t === 'sound' ? e : e.t === 'direction' ? tag(e, 'sound') : null)?.a;
+        if (!a) continue;
+        if (a.segno != null) segni.push({ i, id: a.segno });
+        if (a.coda != null) code.push({ i, id: a.coda });
+        if (a.tocoda != null) m.toCoda = a.tocoda;
+        if (a.fine != null) m.fine = true;
+        if (a.dacapo === 'yes' || a.dalsegno != null) {
+          const words = kids(e, 'direction-type').flatMap(d => kids(d, 'words')).map(txt).join(' ');
+          m.jump ??= { i, segno: a.dalsegno, until: /coda/i.test(words) ? 'coda' : /fine/i.test(words) ? 'fine' : null };
+        }
+      }
+    });
+    if (!voltas.length) voltas = vs;
+  }
+  const some = (a, b, f) => ms.slice(a, b + 1).some(f);
+
+  // Parentesi imprecise, frequenti nei file veri. Un nuovo inizio di ritornello chiude il finale…
+  voltas = voltas.filter((v, k) => {
+    for (let i = v.a; i <= v.b; i++) if (ms[i].fwd && (i > v.a || voltas[k - 1]?.b === i - 1)) v.b = i - 1;
+    return v.b >= v.a;
+  });
+  // …e una parentesi più corta della sua musica arriva al segno di ritornello che precede il finale seguente
+  voltas.forEach((v, k) => {
+    const end = voltas[k + 1]?.a - 1;
+    if (end > v.b && !ms[v.b].back && ms[end].back && !some(v.b + 1, end, m => m.fwd) && !some(v.b + 1, end - 1, m => m.back)) v.b = end;
+  });
+  // finali affiancati con numeri crescenti = un gruppo
+  for (let k = 0; k < voltas.length;) {
+    const g = [voltas[k++]], first = g[0];
+    const near = () => voltas[k]?.a === g[g.length - 1].b + 1;
+    while (near() && !(voltas[k].nums[0] <= g[g.length - 1].nums[0])) g.push(voltas[k++]);
+    const last = g[g.length - 1], alone = g.length === 1, back = some(first.a, last.b, m => m.back);
+    if (near()) last.b = Math.min(last.b, last.a + first.b - first.a);   // parentesi tirata fino alla sezione dopo: lunga come la prima
+    // senza un ritorno, o senza niente da ripetere prima, la parentesi non vuol dire nulla
+    if (!back && !some(first.a, last.b, m => m.jump) || alone && (!first.a || ms[first.a].fwd || ms[first.a - 1].back)) continue;
+    const all = new Set(g.flatMap(v => v.nums));
+    if (Math.max(...all) !== all.size || g.some(v => !v.nums.length)) g.forEach((v, j) => { v.nums = [j + 1]; });
+    const group = { total: Math.max(...g.flatMap(v => v.nums)) + (alone ? 1 : 0) };   // quante volte si passa; solo «1.»: la volta dopo si salta
+    for (const v of g) {
+      if (back && v !== last && !ms[v.b].back && !some(v.a, v.b, m => m.jump)) ms[v.b].back = 2;   // segno dimenticato
+      for (let i = v.a; i <= v.b; i++) Object.assign(ms[i], { nums: v.nums, group });
+    }
+  }
+
+  const out = [], done = new Set();
+  let start = 0, pass = 1, from = null;                                // inizio del ritornello, volta, rimando in corso
+  const back = (i, sign) => { while (i >= 0 && !ms[i][sign]) i--; return i < 0 ? null : i; };
+  const go = (i) => { start = i; pass = ms[i]?.nums?.[0] ?? 1; return i; };
+  for (let i = 0; i < ms.length;) {
+    const m = ms[i], g = m.group;
+    if (m.fwd && i !== start) go(i);
+    // senza un inizio scritto si torna alla fine del ritornello precedente, o all'inizio del movimento
+    const next = () => (g ? ms[i + 1]?.group !== g : m.back || ms[i + 1]?.first) ? go(i + 1) : i + 1;
+    if (g && !m.nums.includes(from && !m.again ? g.total : pass)) { i = next(); continue; }
+    out.push(i);
+    if (m.back && (!from || m.again) && pass < (g ? g.total : m.back)) { pass++; i = start; continue; }
+    if (from && m.fine && from.until !== 'coda') { i = go(from.i + 1); from = null; continue; }   // di solito è la fine; altrimenti c'è un'altra sezione
+    if (from && m.toCoda != null && from.until !== 'fine') {
+      const c = code.find(c => c.i > i && c.id === m.toCoda) ?? code.find(c => c.i > i);
+      if (c) { from = null; i = go(c.i); continue; }
+    }
+    if (from?.i === i) from = null;                                    // ripreso tutto fino al rimando: si va avanti
+    if (m.jump && !done.has(m.jump)) {
+      done.add(m.jump);
+      const { segno } = m.jump, before = segni.filter(s => s.i <= i).reverse();
+      // D.C.: all'inizio del movimento in cui sta il Fine
+      const to = segno == null ? back(back(i, 'fine') ?? i, 'first') ?? 0 : (before.find(s => s.id === segno) ?? before[0])?.i;
+      if (to != null) { from = m.jump; i = go(to); continue; }
+    }
+    i = next();
+  }
+  return out;
+}
+
 // ---------- partwise → song ----------
 export function parseMusicXml(text) {
   const root = parseXML(text);
@@ -128,16 +231,29 @@ export function parseMusicXml(text) {
     : (tag(tag(root, 'work'), 'work-title') ? txt(tag(tag(root, 'work'), 'work-title')) : null);
   const composer = kids(tag(root, 'identification') || { c: [] }, 'creator').find(c => c.a.type === 'composer');
 
-  const qnotes = [];                 // {q0,q1,midi,v,tr,staff,acc,ti}
+  const qnotes = [];                 // {q0,q1,w,midi,v,tr,staff,alt}: w = attacco sulla pagina
   const tempos = [{ q: 0, bpm: 120 }];
   const trackDefs = [], bars = [], keySig = [];
   const holds = [];                  // corone: {q0, q1}
   let marked = false;                // il file ha dinamiche scritte
 
-  kids(root, 'part').forEach((pe, pi) => {
-    let num4 = 4, den4 = 4, divisions = 1, transpose = 0, staves = 1, maxStaffSeen = 1;
+  const parts = kids(root, 'part'), order = playOrder(parts.map(p => kids(p, 'measure')));
+  const unrolled = order.some((m, k) => m !== k);
+
+  parts.forEach((pe, pi) => {
+    let num4 = 4, den4 = 4, divisions = 1, transpose = 0, bpm = 120, fifths = 0, staves = 1, maxStaffSeen = 1;
     const measures = kids(pe, 'measure');
-    let base = 0;                     // quarter assoluti all'inizio della battuta
+    let base = 0;                     // quarter assoluti all'inizio della battuta, ritornelli compresi
+    let page = 0;                     // lo stesso sulla pagina: le dinamiche valgono dove sono scritte, a ogni ripresa
+    const at = [], after = [];        // per battuta: posizione sulla pagina, misura/tonalità/tempo in vigore alla fine
+    const state = () => ({ num4, den4, divisions, transpose, bpm, fifths }), zero = state();
+    const setBpm = (q, v) => { if (v > 0) tempos.push({ q, bpm: bpm = v }); };
+    const setKey = (q, v) => {
+      fifths = v;
+      if (pi) return;
+      if (keySig.length && keySig[keySig.length - 1].q === q) keySig.pop();
+      if (!keySig.length || keySig[keySig.length - 1].fifths !== v) keySig.push({ q, fifths });
+    };
     const open = new Map();           // chiave rigo*256+midi → nota da legare
     const first = qnotes.length, marks = [], wedges = [], wOpen = new Map(), sforz = [];
     const graces = new Map(), lastOn = new Map();                      // per voce: acciaccature in attesa della nota, ultimo attacco
@@ -150,20 +266,32 @@ export function parseMusicXml(text) {
       while (midi > 108) midi -= 12;
       return { midi, alt: transpose % 12 ? undefined : Math.max(-2, Math.min(2, alt)) };   // strumento traspositore: grafia da ricalcolare
     };
-    for (const me of measures) {
-      let pos = 0, chordAt = 0, len = 0;
+    for (let k = 0; k < order.length; k++) {
+      const mi = order[k], me = measures[mi], fresh = at[mi] == null;
+      if (!me) continue;
+      if (k && mi !== order[k - 1] + 1) {                              // salto: torna in vigore quello che c'è scritto lì
+        let p = mi - 1;
+        while (p >= 0 && !after[p]) p--;
+        const s = after[p] ?? zero;
+        ({ num4, den4, divisions, transpose } = s);
+        if (s.bpm !== bpm) setBpm(base, s.bpm);
+        if (s.fifths !== fifths) setKey(base, s.fifths);
+      }
+      if (fresh) at[mi] = page;
+      const shift = base - at[mi];
+      let pos = 0, chordAt = 0, len = 0, sung = 0;
       for (const e of kids(me)) {
         if (e.t === 'attributes') {
           const d = tag(e, 'divisions'); if (d) divisions = num(d, divisions);
           const tm = tag(e, 'time'), ky = tag(e, 'key');
           if (tm && tag(tm, 'beats')) { num4 = txt(tag(tm, 'beats')).split('+').reduce((a, b) => a + (+b || 0), 0) || 4; den4 = num(tag(tm, 'beat-type'), 4) || 4; }
-          if (ky && tag(ky, 'fifths') && !pi) keySig.push({ q: base + pos, fifths: Math.max(-7, Math.min(7, num(tag(ky, 'fifths'), 0))) });
+          if (ky && tag(ky, 'fifths')) setKey(base + pos, Math.max(-7, Math.min(7, num(tag(ky, 'fifths'), 0))));
           const st = tag(e, 'staves'); if (st) staves = Math.max(staves, num(st, 1));
           const tr = tag(e, 'transpose');
           if (tr && tag(tr, 'chromatic') != null) transpose = num(tag(tr, 'chromatic'), 0);
         } else if (e.t === 'direction') {
-          const q = base + pos, on = num(tag(e, 'staff'), 0);
-          for (const dt of kids(e, 'direction-type')) {
+          const q = at[mi] + pos, on = num(tag(e, 'staff'), 0);
+          if (fresh) for (const dt of kids(e, 'direction-type')) {
             for (const { t } of kids(dt, 'dynamics').flatMap(d => kids(d))) {
               if (SFORZ.has(t)) sforz.push({ q, staff: on });
               else if (t === 'fp' || t === 'sfp') marks.push({ q, v: DYN.f, staff: on }, { q: q + 0.01, v: DYN.p, staff: on });
@@ -176,8 +304,8 @@ export function parseMusicXml(text) {
             }
           }
           const snd = tag(e, 'sound');
-          if (snd && snd.a.tempo) tempos.push({ q: base + pos, bpm: +snd.a.tempo });
-        } else if (e.t === 'sound' && e.a.tempo) tempos.push({ q: base + pos, bpm: +e.a.tempo });
+          if (snd) setBpm(base + pos, +snd.a.tempo);
+        } else if (e.t === 'sound') setBpm(base + pos, +e.a.tempo);
         else if (e.t === 'backup') pos -= num(tag(e, 'duration')) / divisions;
         else if (e.t === 'forward') pos += num(tag(e, 'duration')) / divisions;
         else if (e.t === 'note') {
@@ -198,10 +326,11 @@ export function parseMusicXml(text) {
           if (end > start && signs.some(x => tag(x, 'fermata'))) holds.push({ q0: start, q1: end });
           if (!isChord) {
             const g = graces.get(voice) ?? [];                         // prima del battito, subito prima della nota
-            g.forEach((ch, i) => { for (const p of ch) qnotes.push({ ...p, q0: start, q1: start, tr: pi, staff, grace: g.length - i, of: g.length, prev: lastOn.get(voice) }); });
+            g.forEach((ch, i) => { for (const p of ch) qnotes.push({ ...p, q0: start, q1: start, w: start - shift, tr: pi, staff, grace: g.length - i, of: g.length, prev: lastOn.get(voice) }); });
             graces.delete(voice); lastOn.set(voice, start);
           }
           if (rest) continue;
+          sung = Math.max(sung, end - base);
           const p = pitchOf(e);
           if (!p) continue;
           const { midi, alt } = p;
@@ -218,7 +347,7 @@ export function parseMusicXml(text) {
             if (tieStarts) open.set(key, n);
             continue;
           }
-          const n = { q0: start, q1: end, midi, own, tr: pi, staff, alt,
+          const n = { q0: start, q1: end, w: start - shift, midi, own, tr: pi, staff, alt,
             accent: arts.includes('strong-accent') ? 18 : arts.includes('accent') ? 12 : 0,
             short: tieStarts ? undefined : SHORT[arts.find(a => SHORT[a])] };
           qnotes.push(n);
@@ -226,14 +355,17 @@ export function parseMusicXml(text) {
         }
       }
       len = Math.max(len, pos);
-      if (!pi && len > 0) bars.push({ q: base, len, num: num4, den: den4, no: parseInt(me.a.number) || (me.a.number === '0' ? 0 : bars.length + 1) });
+      const full = num4 * 4 / den4;
+      if (len > 8 * full) len = Math.max(full, sung);                  // pausa finale assurda (minuti di silenzio): errore del file
+      if (!pi && len > 0) bars.push({ q: base, len, num: num4, den: den4, no: unrolled && bars.length ? bars[bars.length - 1].no + 1 : parseInt(me.a.number) || (me.a.number === '0' ? 0 : bars.length + 1) });
       base += len;
+      if (fresh) { page += len; after[mi] = state(); }
     }
     const level = new Map();
     for (const n of qnotes.slice(first)) {
       if (!level.has(n.staff)) level.set(n.staff, dynamicsOf(marks, wedges, n.staff));
-      const hit = !n.grace && sforz.some(s => Math.abs(s.q - n.q0) < 1e-3 && (!s.staff || s.staff === n.staff)) ? 18 : 0;
-      n.v = vel((n.own > 0 ? n.own : level.get(n.staff)(n.q0)) + Math.max(hit, n.accent || 0) - (n.grace ? 8 : 0));
+      const hit = !n.grace && sforz.some(s => Math.abs(s.q - n.w) < 1e-3 && (!s.staff || s.staff === n.staff)) ? 18 : 0;
+      n.v = vel((n.own > 0 ? n.own : level.get(n.staff)(n.w)) + Math.max(hit, n.accent || 0) - (n.grace ? 8 : 0));
     }
     marked ||= marks.length + wedges.length > 0;
     trackDefs.push({ pi, staves: maxStaffSeen, name: partNames.get(pe.a.id) || names.get(pe.a.idRef) || (kids(pl, 'score-part').length > 1 ? `Part ${pi + 1}` : 'Piano') });

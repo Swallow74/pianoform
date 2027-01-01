@@ -126,3 +126,68 @@ test('brano di apertura: ritornelli per esteso, dinamiche scritte, interpretabil
   assert.ok(s.score.marked && isPlain(s) && !s.controls.some(c => c.cc === 64), 'pedale automatico ed Expression devono potersi applicare');
   assert.match(`${s.score.composer} ${s.score.title}`, /Chopin.*Op\. 18/);
 });
+
+// Una battuta per elemento, ognuna con una nota sola (Do4 = battuta 1, poi per semitoni): si legge l'ordine in cui suonano.
+// Segni: |: e :| ritornello, [1 e ] finale, tempo=…, oppure i nomi di <sound> (fine, segno, tocoda, coda, dacapo, dalsegno).
+const STEPS = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+const brano = (bars) => parseMusicXml(`<score-partwise><part-list><score-part id="P1"/></part-list><part id="P1">${bars.map((b, i) => {
+  const w = b.split(' '), no = w.find(x => x.startsWith('no='))?.slice(3) ?? i + 1, num = w.find(x => x[0] === '[')?.slice(1).replace(/_/g, ' ');
+  const snd = w.filter(x => /^(fine|segno|tocoda|coda|dacapo|dalsegno)$/.test(x)).map(x => `<direction><sound ${x}="${x === 'dacapo' ? 'yes' : 'x'}"/></direction>`).join('');
+  const t = w.find(x => x.startsWith('tempo='))?.slice(6), s = STEPS[i % 12];
+  return `<measure number="${no}">${i ? '' : '<attributes><divisions>1</divisions></attributes><sound tempo="240"/>'}${t ? `<sound tempo="${t}"/>` : ''}
+    <barline location="left">${num ? `<ending number="${num}" type="start"/>` : ''}${w.includes('|:') ? '<repeat direction="forward"/>' : ''}</barline>
+    <note><pitch><step>${s[0]}</step>${s[1] ? '<alter>1</alter>' : ''}<octave>${4 + Math.floor(i / 12)}</octave></pitch><duration>4</duration></note>${snd}
+    <barline location="right">${w.includes(']') ? '<ending number="' + (num ?? '') + '" type="stop"/>' : ''}${w.includes(':|') ? '<repeat direction="backward"/>' : ''}</barline></measure>`;
+}).join('')}</part></score-partwise>`);
+const giro = (...bars) => brano(bars).notes.map(n => n.k - 59).join(' ');
+
+test('ritornelli e finali svolti nell\'ordine giusto', () => {
+  assert.equal(giro('', '|:', ':|', ''), '1 2 3 2 3 4');
+  assert.equal(giro('', ':|', '', ':|'), '1 2 1 2 3 4 3 4', 'senza segno d\'inizio si riparte dopo il ritornello precedente');
+  assert.equal(giro('|:', '[1 ] :|', '[2 ]', ''), '1 2 1 3 4');
+  assert.equal(giro('|:', '[1 ] :|', '', ''), '1 2 1 3 4', 'solo «1.»: la seconda volta si salta');
+  assert.equal(giro('|:', '[1,_3 ] :|', '[2,_4 ] :|', ''), '1 2 1 3 1 2 1 3 4');
+  assert.equal(giro('|:', '[1 ] :|', '[2 ] |:', ':|', ''), '1 2 1 3 4 3 4 5', 'seconda volta che apre un altro ritornello');
+  assert.equal(giro('', '', 'no=1', ':|'), '1 2 3 4 3 4', 'la numerazione che riparte è un altro movimento');
+});
+
+test('segni imprecisi: nessuna battuta persa', () => {
+  assert.equal(giro('|:', '[1 ]', ':|', '[2 ]', ''), '1 2 3 1 4 5', 'parentesi più corta della prima volta');
+  assert.equal(giro('|:', '[1 ]', '[2 ] :|', ''), '1 2 1 3 4', 'ritornello scritto solo sulla seconda volta');
+  assert.equal(giro('', '[1 ]', '[2 ]', ''), '1 2 3 4', 'finali senza ritornello');
+  assert.equal(giro('[7 ', '] :|', ''), '1 2 1 2 3', 'numero senza senso');
+  assert.equal(giro('|:', '[1 ] :|', '[2 ', '', ']', '[1 ] :|', '[2 ]'), '1 2 1 3 4 5 6 4 5 7', 'seconda volta tirata fino alla sezione dopo');
+});
+
+test('pausa finale assurda: la battuta torna della sua misura', () => {
+  const s = page(nota('C') + '<note><rest/><duration>2002</duration><voice>1</voice></note></measure><measure number="2">' + nota('D'));
+  assert.equal(s.notes[1].start, 4);
+});
+
+test('D.C., D.S., Coda e Fine', () => {
+  assert.equal(giro('|:', ':| fine', '|:', ':| dacapo'), '1 2 1 2 3 4 3 4 1 2', 'alla ripresa niente ritornelli, fino al Fine');
+  assert.equal(giro('|:', '[1 ] :|', '[2 ] fine', 'dacapo'), '1 2 1 3 4 1 3', 'alla ripresa l\'ultimo finale');
+  assert.equal(giro('', 'segno', 'tocoda', 'dalsegno', 'coda', ''), '1 2 3 4 2 3 5 6');
+  assert.equal(giro('', 'fine', 'dacapo', 'dacapo'), '1 2 3 1 2 4 1 2', 'rondò: dopo il Fine si va avanti');
+  assert.equal(giro('', 'dacapo', ''), '1 2 1 2 3', 'senza Fine si riprende tutto una volta');
+  assert.equal(giro('', 'dalsegno', ''), '1 2 3', 'segno assente: il rimando non vale');
+});
+
+test('alla ripresa tornano tempo, tonalità e dinamica scritti in quel punto', () => {
+  const s = brano(['|:', 'tempo=120 :|', '']);
+  assert.deepEqual(s.notes.map(n => +n.start.toFixed(3)), [0, 1, 3, 4, 6]);
+  assert.deepEqual(s.grid.filter(g => !g.beat).map(g => g.bar), [1, 2, 3, 4, 5], 'battute contate come si suonano');
+  const key = (f) => `<attributes><key><fifths>${f}</fifths></key></attributes>`, rep = (d) => `<barline><repeat direction="${d}"/></barline>`;
+  const k = page(key(2) + segno('<dynamics><p/></dynamics>') + nota('C') + '</measure><measure number="2">' + key(-1) + segno('<dynamics><f/></dynamics>') + nota('D') + rep('backward'));
+  assert.deepEqual(k.keys.map(x => [x.t, x.fifths]), [[0, 2], [1, -1], [2, 2], [3, -1]]);
+  assert.deepEqual(k.notes.map(n => n.v), [58, 100, 58, 100]);
+});
+
+test('ritornello: legature e acciaccature a cavallo del segno', () => {
+  const tie = (...t) => t.map(x => `<tie type="${x}"/>`).join(''), m = '</measure><measure>', end = (n, t, r = '') => `<barline><ending number="${n}" type="${t}"/>${r}</barline>`;
+  const s = page(nota('C') + nota('D', 4, tie('start')) + m + end(1, 'start') + nota('D', 4, tie('stop')) + end(1, 'stop', '<repeat direction="backward"/>') +
+    m + end(2, 'start') + nota('D', 4, tie('stop')) + nota('E') + end(2, 'stop'));
+  assert.deepEqual(s.notes.map(n => [n.k, n.start, Math.round(n.end - n.start)]), [[60, 0, 1], [62, 1, 4], [60, 5, 1], [62, 6, 4], [64, 10, 1]], 'legata alla prima e alla seconda volta');
+  const g = page(nota('C') + nota('D') + nota('E', 0, '<grace/>') + '<barline><repeat direction="backward"/></barline>' + m + nota('F'));
+  assert.deepEqual(g.notes.filter(n => n.grace).map(n => Math.round(n.end)), [2, 4], 'prima della nota che segue davvero');
+});
