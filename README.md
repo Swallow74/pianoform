@@ -131,6 +131,8 @@ Quasi tutta la libreria è scritta a velocità unica e a tempo di metronomo. **E
    dove la melodia respira (nota lunga, pausa, inizio di battuta) cercando lunghezze regolari.
 2. **Dinamica**: arco della frase, melodia sopra il resto e più forte dove sale, accompagnamento che cresce verso l'acuto,
    accordi pieni più forti, tempi forti appena segnati. Si somma alle dinamiche scritte.
+   Una frase già sentita (stesse note nella melodia) non torna identica: le note cambiano di 3-4 punti, il livello resta.
+   Su 19 passaggi ripetuti di Vienna 4x22 i pianisti fanno così (2-6 punti per nota) e non suonano la ripresa più piano.
 3. **Articolazione**: melodia legata, note ribattute staccate, respiro a fine frase. Staccato e pause scritti restano.
 4. **Tempo**: la frase scorre al centro e rallenta alla fine, l'ultima nota prima di ogni battuta si fa aspettare un
    po', il brano rallenta sulle ultime due battute; note, pedale e
@@ -145,9 +147,10 @@ Lo spartito si impagina sempre sui valori scritti.
 [Vienna 4x22 Piano Corpus](https://github.com/CPJKU/vienna4x22) (W. Goebl, CC BY 4.0): quattro brani, 22 pianisti ciascuno,
 ogni nota suonata abbinata a quella scritta. Nel repo entrano solo i numeri ricavati, non i dati. Per rifare il confronto:
 `node --import ./test/register.mjs scripts/compare-vienna.mjs <cartella vienna4x22>`. Somiglianza alla media dei 22 (tra
-parentesi quella di un singolo pianista): dinamica 0,76 (0,87), tempo 0,49 (0,88); accordo sul pedale 74% (74%). Prima della
+parentesi quella di un singolo pianista): dinamica 0,75 (0,87), tempo 0,49 (0,88); accordo sul pedale 74% (74%). Prima della
 taratura: 0,57, 0,32 e 46%. Il 100% è l'intensità più vicina alle esecuzioni vere: la dinamica dista in media 10,4 punti di
 velocità da ciascun pianista (tra loro distano 9,9; senza Expression 14,1; al 60% 11,2). Oltre il 120% ci si riallontana.
+La variazione delle riprese (2027-01-01) aggiunge circa 0,1 punti di distanza.
 
 ## Suonare
 

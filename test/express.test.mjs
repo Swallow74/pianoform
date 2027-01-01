@@ -95,3 +95,16 @@ test('la nota che porta alla battuta nuova si fa aspettare', () => {
   const len = (i) => s.notes[i + 1].start - s.notes[i].start;
   for (let b = 0; b < 9; b++) assert.ok(len(b * 8 + 7) > len(b * 8 + 6) * 1.08, `battuta ${b + 1}: ${len(b * 8 + 6).toFixed(3)} poi ${len(b * 8 + 7).toFixed(3)}`);
 });
+
+test('una frase ripetuta varia di poco, sempre allo stesso modo, senza cambiare livello', () => {
+  // quattro battute di melodia e accordi, suonate quattro volte
+  const s = tune(); for (const n of s.notes) if (n.ti === 0) n.k = 72 + [0, 2, 4, 7, 5, 4, 2, 0, 4, 5, 7, 9, 7, 5, 4, 2][Math.round(n.s0 * 2) % 16];
+  express(s, 1);
+  const mel = s.notes.filter(n => n.ti === 0).map(n => n.v), low = s.notes.filter(n => n.ti === 1).map(n => n.v);
+  for (const [l, len] of [[mel, 16], [low, 48]]) {
+    const d = Array.from({ length: l.length - len }, (_, i) => l[i + len] - l[i]), mean = (x) => x.reduce((a, b) => a + b, 0) / x.length;
+    assert.ok(mean(d.map(Math.abs)) > 2 && mean(d.map(Math.abs)) < 6.5, `variazione ${mean(d.map(Math.abs))}`);
+    assert.ok(Math.abs(mean(d)) < 2, `livello ${mean(d)}`);
+  }
+  const a = played(s); express(s, 1); assert.deepEqual(played(s), a);
+});

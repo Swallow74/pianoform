@@ -11,7 +11,9 @@ const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[s.le
 
 // ampiezze al 100%: tempo (frazioni della durata) e dinamica (punti di velocità)
 const T = { arch: 0.07, breath: 0.09, bar: 0.12 };
-const V = { arc: 10, high: 4, busy: 1, metre: 2, sing: 6, climb: 1.2, end: 2, under: -14, reg: 8, bass: 7, chord: 3.5 };
+const V = { arc: 10, high: 4, busy: 1, metre: 2, sing: 6, climb: 1.2, end: 2, under: -14, reg: 8, bass: 7, chord: 3.5, again: 6 };
+// rumore ripetibile tra −1 e 1: dipende solo dai due numeri
+const noise = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return 2 * (x - Math.floor(x)) - 1; };
 
 // ---------- tempo scritto ↔ tempo suonato ----------
 function interp(xs, ys, x) {
@@ -172,6 +174,8 @@ export function express(song, amount, timing = true) {
 // Arco della frase, melodia sopra il resto e più forte dove sale, accompagnamento che cresce verso l'acuto, accordi
 // pieni più forti, tempi forti appena segnati; le frasi più acute e più fitte stanno un gradino sopra le altre.
 // Pesi ricavati dai 22 pianisti di Vienna 4x22 con una regressione provata ogni volta sul brano escluso.
+// Una frase già sentita non torna identica: le note cambiano di 3-4 punti, un terzo della variazione è comune a melodia
+// e accompagnamento e scorre da un attacco all'altro. Il livello resta quello: i pianisti non suonano la ripresa più piano.
 function dynamics(groups, phrases, mel, grid, a) {
   const avg = (l) => l.reduce((s, n) => s + n.v0, 0) / (l.length || 1);
   const sung = new Set(mel), others = groups.flatMap(g => g.notes.filter(n => !sung.has(n)));
@@ -181,8 +185,12 @@ function dynamics(groups, phrases, mel, grid, a) {
   const z = (l) => { const m = l.reduce((s, x) => s + x, 0) / l.length, d = Math.sqrt(l.reduce((s, x) => s + (x - m) ** 2, 0) / l.length); return l.map(x => clamp((x - m) / (d || 1), -1.5, 1.5)); };
   const high = z(mid), busy = z(phrases.map(p => (p.to - p.from + 1) / (p.end - mel[p.from].s0 || 1)));
   const size = (g) => Math.min(3, Math.log2(g.notes.length)), full = groups.reduce((s, g) => s + size(g), 0) / groups.length;
-  let q = 0;
-  for (const g of groups) {
+  const heard = new Set(), again = phrases.map(p => {
+    const key = mel.slice(p.from, p.to + 1).map(n => n.k).join();
+    return heard.has(key) || !heard.add(key);
+  });
+  let q = 0, drift = 0;
+  groups.forEach((g, i) => {
     const { t, notes, melody } = g;
     while (q + 1 < phrases.length && phrases[q].end <= t + 0.012) q++;
     const p = phrases[q], t0 = mel[p.from].s0, x = clamp((t - t0) / (p.end - t0 || 1), 0, 1);
@@ -190,13 +198,15 @@ function dynamics(groups, phrases, mel, grid, a) {
     const b = beatAt(grid, t + 0.02), onBeat = b >= 0 && t - grid[b].t < 0.03;
     const metre = (!onBeat ? -0.6 : !grid[b].beat ? 1 : grid[b].of === 4 && grid[b].beat === 2 ? 0.5 : 0) * V.metre;
     const low = notes.reduce((m, n) => n.k < m.k ? n : m);
+    drift = again[q] ? 0.7 * drift + 0.5 * noise(i, -1) : 0;
     for (const n of notes) {
       const part = n.k === melody?.k ? V.sing * balance + clamp((n.k - mid[q]) * V.climb, -11, 11) - (ends.has(melody) ? V.end : 0)
         : balance * (clamp(V.under + V.reg * (n.k - 60) / 12, -24, -5) + (n === low && n.k < 52 ? V.bass : 0));
+      const vary = again[q] ? V.again * (drift + noise(i, n.k)) : 0;
       const v = Math.min(n.v0, 96);                                                          // in alto serve spazio, nel piano l'escursione si stringe
-      n.v = Math.round(clamp(n.v0 + a * (v - n.v0 + (arc + metre + part + V.chord * (size(g) - full)) * Math.min(1, v / 80)), 8, 127));
+      n.v = Math.round(clamp(n.v0 + a * (v - n.v0 + (arc + metre + part + vary + V.chord * (size(g) - full)) * Math.min(1, v / 80)), 8, 127));
     }
-  }
+  });
 }
 
 // Melodia legata, note ribattute staccate quel tanto che serve, respiro alla fine della frase. Lo staccato scritto resta.
