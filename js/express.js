@@ -11,7 +11,7 @@ const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[s.le
 
 // ampiezze al 100%: tempo (frazioni della durata) e dinamica (punti di velocità)
 const T = { arch: 0.07, breath: 0.09, bar: 0.12 };
-const V = { arc: 10, high: 4, busy: 1, metre: 2, sing: 6, climb: 1.2, end: 2, under: -14, reg: 8, bass: 7, chord: 3.5, again: 6 };
+const V = { arc: 10, high: 4, busy: 1, metre: 2, sing: 6, climb: 1.2, end: 2, under: -14, reg: 8, bass: 7, chord: 3.5, again: 6, mid: 64, range: 0.45, parts: 0.8 };
 // rumore ripetibile tra −1 e 1: dipende solo dai due numeri
 const noise = (a, b) => { const x = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return 2 * (x - Math.floor(x)) - 1; };
 
@@ -174,6 +174,10 @@ export function express(song, amount, timing = true) {
 // Arco della frase, melodia sopra il resto e più forte dove sale, accompagnamento che cresce verso l'acuto, accordi
 // pieni più forti, tempi forti appena segnati; le frasi più acute e più fitte stanno un gradino sopra le altre.
 // Pesi ricavati dai 22 pianisti di Vienna 4x22 con una regressione provata ogni volta sul brano escluso.
+// I livelli scritti si stringono attorno a V.mid: dal pianissimo al fortissimo i pianisti portano la melodia da 63 a 80, non da 28
+// a 127 (33 brani della libreria contro 77 esecuzioni di MAESTRO; pendenza mediana 0,26, qui 0,45 per tenere il contrasto).
+// Suonato alla lettera, un piano cade sugli strati più scuri dei campioni e la melodia affonda nell'accompagnamento; perciò anche
+// il distacco tra le parti (V.parts) non si riduce più quando si suona piano.
 // Una frase già sentita non torna identica: le note cambiano di 3-4 punti, un terzo della variazione è comune a melodia
 // e accompagnamento e scorre da un attacco all'altro. Il livello resta quello: i pianisti non suonano la ripresa più piano.
 function dynamics(groups, phrases, mel, grid, a) {
@@ -203,20 +207,22 @@ function dynamics(groups, phrases, mel, grid, a) {
       const part = n.k === melody?.k ? V.sing * balance + clamp((n.k - mid[q]) * V.climb, -11, 11) - (ends.has(melody) ? V.end : 0)
         : balance * (clamp(V.under + V.reg * (n.k - 60) / 12, -24, -5) + (n === low && n.k < 52 ? V.bass : 0));
       const vary = again[q] ? V.again * (drift + noise(i, n.k)) : 0;
-      const v = Math.min(n.v0, 96);                                                          // in alto serve spazio, nel piano l'escursione si stringe
-      n.v = Math.round(clamp(n.v0 + a * (v - n.v0 + (arc + metre + part + vary + V.chord * (size(g) - full)) * Math.min(1, v / 80)), 8, 127));
+      const v = V.mid + V.range * (n.v0 - V.mid);
+      n.v = Math.round(clamp(n.v0 + a * (v - n.v0 + (arc + metre + part + vary + V.chord * (size(g) - full)) * V.parts), 8, 127));
     }
   });
 }
 
 // Melodia legata, note ribattute staccate quel tanto che serve, respiro alla fine della frase. Lo staccato scritto resta.
+// Il legato dipende dalla velocità: le note lunghe si sovrappongono di 30 ms, sotto 0,3 s il dito lascia il tasto prima della
+// successiva (300 esecuzioni di MAESTRO: −9 ms a 90 ms di intervallo, −29 a 150). Con 30 ms fissi i passi veloci si impastavano.
 function articulate(N, phrases, mel, a) {
   const ends = new Set(phrases.map(p => p.to));
   mel.forEach((n, i) => {
     const next = mel[i + 1], ioi = next ? next.s0 - n.s0 : 0;
     if (!next || n.short || next.s0 - n.e0 > 0.15 * ioi) return;         // pausa vera: si rispetta
     if (ends.has(i)) n.end -= a * Math.min(0.12, 0.15 * (n.e0 - n.s0));
-    else if (next.k !== n.k && n.e0 < next.s0 + 0.03) n.end += a * (next.s0 + 0.03 - n.e0);
+    else if (next.k !== n.k && n.e0 < next.s0 + 0.03) n.end += a * (next.s0 + clamp(0.2 * (ioi - 0.3), -0.1 * ioi, 0.03) - n.e0);
   });
   const prev = new Map();
   for (const n of N) {

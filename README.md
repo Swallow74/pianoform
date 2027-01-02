@@ -13,7 +13,8 @@ Pianoforte a coda simulato nel browser, con due motori (Regolazioni → Sound en
   come note medie. Dal Re2 la fondamentale nel campione c'è, e la corda, a livello pari e con un'altra fase per ogni strato di
   velocità, la cancellava: il corpo viene da una mensola a 180 Hz sul campione stesso (+5 dB, nulla dal Mi♭3). Dopo 1 s il corpo cala con un T60 aggiuntivo di 30 s, altrimenti con il pedale
   la corda (coda di 40 s) restava da sola come rombo dopo la fine del campione. L'allargamento stereo agisce solo sul modello fisico (sui campioni, già stereo,
-  porterebbe l'immagine in controfase).
+  porterebbe l'immagine in controfase). Sei registrazioni (Fa♯3, La3, La4, Do5, La6, Re♯7) hanno i due microfoni quasi in
+  controfase e in mono perdevano fino a 8 dB: il canale destro si capovolge al caricamento (`SMP_FLIP` in `js/audio.js`).
   La fisica copre poi quello che un campione non può sapere (vedi "Taratura dell'ibrido"): ribattute che si sommano alla
   corda che vibra già, alone dopo il rilascio, risonanza col pedale, una corda, velocità di rilascio, carattere dei singoli tasti.
 - **Modello fisico**: corde a guida d'onda digitale con martelletto non lineare,
@@ -130,10 +131,12 @@ Quasi tutta la libreria è scritta a velocità unica e a tempo di metronomo. **E
 1. **Analisi**: la melodia è la nota più acuta di ogni attacco, se non riempie sotto una nota tenuta; le frasi si tagliano
    dove la melodia respira (nota lunga, pausa, inizio di battuta) cercando lunghezze regolari.
 2. **Dinamica**: arco della frase, melodia sopra il resto e più forte dove sale, accompagnamento che cresce verso l'acuto,
-   accordi pieni più forti, tempi forti appena segnati. Si somma alle dinamiche scritte.
+   accordi pieni più forti, tempi forti appena segnati. Si somma alle dinamiche scritte, che si stringono attorno al
+   mezzoforte (pendenza 0,45): vedi "Livelli e tocco".
    Una frase già sentita (stesse note nella melodia) non torna identica: le note cambiano di 3-4 punti, il livello resta.
    Su 19 passaggi ripetuti di Vienna 4x22 i pianisti fanno così (2-6 punti per nota) e non suonano la ripresa più piano.
-3. **Articolazione**: melodia legata, note ribattute staccate, respiro a fine frase. Staccato e pause scritti restano.
+3. **Articolazione**: melodia legata (30 ms di sovrapposizione nelle note lente, tasto lasciato poco prima della successiva
+   sotto 0,3 s), note ribattute staccate, respiro a fine frase. Staccato e pause scritti restano.
 4. **Tempo**: la frase scorre al centro e rallenta alla fine, l'ultima nota prima di ogni battuta si fa aspettare un
    po', il brano rallenta sulle ultime due battute; note, pedale e
    battute si spostano insieme. In un accordo la melodia parte per prima, il resto la segue di 5-15 ms.
@@ -151,6 +154,22 @@ parentesi quella di un singolo pianista): dinamica 0,75 (0,87), tempo 0,49 (0,88
 taratura: 0,57, 0,32 e 46%. Il 100% è l'intensità più vicina alle esecuzioni vere: la dinamica dista in media 10,4 punti di
 velocità da ciascun pianista (tra loro distano 9,9; senza Expression 14,1; al 60% 11,2). Oltre il 120% ci si riallontana.
 La variazione delle riprese (2027-01-01) aggiunge circa 0,1 punti di distanza.
+
+**Livelli e tocco** (2027-01-02). Vienna 4x22 non ha quasi passi veloci né grandi contrasti scritti, quindi queste due regole
+vengono da MAESTRO v3 (Google, CC BY-NC-SA 4.0; anche qui solo i numeri). 33 brani della libreria abbinati nota per nota a 77
+esecuzioni, velocità media della melodia e distacco dal resto:
+
+| scritto | pianisti | prima | ora |
+|---|---|---|---|
+| pp (1-35) | 63, +12 | 28, +5 | 52, +14 |
+| p (35-48) | 64, +10 | 45, +8 | 59, +13 |
+| mf (60-72) | 70, +12 | 70, +12 | 70, +12 |
+| f (88-100) | 77, +11 | 102, +15 | 84, +10 |
+| ff (100-127) | 80, +11 | 105, +15 | 93, +11 |
+
+Distanza media dai pianisti: da 20,0 a 13,7 punti. La pendenza vera è 0,26; 0,45 lascia più contrasto tra piano e forte.
+Prima un piano cadeva sugli strati più scuri dei campioni e le note medio-alte suonavano piatte e impastate.
+Tocco, su 300 esecuzioni: il tasto si lascia 9 ms prima della nota successiva a 90 ms di intervallo, 29 a 150.
 
 ## Suonare
 

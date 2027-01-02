@@ -3,12 +3,12 @@
 // che sopravvive agli aggiornamenti. I file con ?v= e quelli di MEDIA non cambiano mai: niente richieste di
 // controllo a ogni visita. Navigazione: rete quando c'è, cache se offline.
 const MEDIA = 'pianoform-media-1';      // cambiare solo se cambia il contenuto di un file già pubblicato
-const CACHE = 'pianoform-v84';
+const CACHE = 'pianoform-v85';
 
 const CORE = [
   './', './index.html', './css/style.css?v=69', './css/fonts.css', './manifest.webmanifest',
-  './js/main.js?v=82', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=62', './js/audio.js?v=67',
-  './js/setup.js?v=1', './js/beats.js?v=1', './js/express.js?v=2', './js/midi.js?v=64', './js/xml.js?v=65', './js/demo.js?v=60', './js/renderer.js?v=61',
+  './js/main.js?v=83', './js/halls.js?v=1', './js/model.js?v=62', './js/piano-worklet.js?v=62', './js/audio.js?v=68',
+  './js/setup.js?v=1', './js/beats.js?v=1', './js/express.js?v=3', './js/midi.js?v=64', './js/xml.js?v=65', './js/demo.js?v=60', './js/renderer.js?v=61',
   './js/renderer3d.js?v=63', './js/keys.js?v=3', './js/score.js?v=62',
   './js/vendor/three.module.min.js', './js/vendor/midi-file.js',
   './js/vendor/addons/RoundedBoxGeometry.js',

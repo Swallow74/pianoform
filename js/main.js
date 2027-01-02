@@ -2,10 +2,10 @@ import { DEFAULTS, PRESETS, ENGINE_REVERB, designAll, LOW, KEYS, TEMPERAMENTS } 
 import { SLIDERS, PERSONAL, cleanSetup, presetOf, packLink, unpackLink } from './setup.js?v=1';
 import { beatAt, beatLen } from './beats.js?v=1';
 import { HALLS, hallInfo } from './halls.js?v=1';
-import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress, smpAfter } from './audio.js?v=67';
+import { buildGraph, applyMix, workletParams, roomBuffer, encodeWav, ensureSamples, cutTails, smpProgress, smpAfter } from './audio.js?v=68';
 import { parseMidi, autoPedal, writeMidi, transposeSong } from './midi.js?v=64';
 import { parseMusicXml, unzipMxl } from './xml.js?v=65';
-import { express, toPlayed, toWritten } from './express.js?v=2';
+import { express, isPlain, toPlayed, toWritten } from './express.js?v=3';
 import { bachPrelude } from './demo.js?v=60';
 import { PianoView } from './renderer.js?v=61';
 import { KeysView } from './keys.js?v=3';
@@ -813,10 +813,10 @@ async function loadFile(file, opts = {}) {
     if (opts.opening && (song !== opts.opening || pl.playing)) return;   // nel frattempo si suona già altro
     s.raw = s.controls.slice(); s.asIs = !!opts.asIs;      // un'esecuzione propria si risente com'è: niente pedale né guadagno aggiunti
     // Molti file usano una scala di velocità più bassa della media (trascrizioni suonate "in piano"):
-    // se la mediana è bassa si amplifica, conservando le differenze relative.
+    // se la mediana è bassa si amplifica, conservando le differenze relative. Ai brani interpretati il livello lo dà già express.
     if (!velGainUser && s.notes.length > 4) {
       const vs = s.notes.map((n) => n.v).sort((a, b) => a - b), med = vs[vs.length >> 1];
-      const g = med < 70 && !s.asIs && !s.score?.marked ? Math.round(Math.min(2.2, Math.max(1, 70 / med)) * 100) / 100 : 1;
+      const g = med < 70 && !s.asIs && !s.score?.marked && !(P.express && isPlain(s)) ? Math.round(Math.min(2.2, Math.max(1, 70 / med)) * 100) / 100 : 1;
       if (g !== P.velGain) { P.velGain = g; syncSliders(); }
       if (g > 1) toast(`Low file velocities (average ${med}): gain ×${g.toFixed(2)}`);
     }

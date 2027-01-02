@@ -108,3 +108,28 @@ test('una frase ripetuta varia di poco, sempre allo stesso modo, senza cambiare 
   }
   const a = played(s); express(s, 1); assert.deepEqual(played(s), a);
 });
+
+test('piano e forte scritti si avvicinano, la melodia resta in rilievo anche nel piano', () => {
+  const play = (v) => {
+    const s = tune(); for (const n of s.notes) n.v0 = v;
+    express(s, 1);
+    const mean = (ti) => { const l = s.notes.filter(n => n.ti === ti).map(n => n.v); return l.reduce((a, b) => a + b, 0) / l.length; };
+    return [mean(0), mean(1)];
+  };
+  const [p, pLow] = play(40), [f, fLow] = play(96);
+  assert.ok(f - p > 20 && f - p < 32, `tra p e f ${f - p} punti, scritti 56`);
+  assert.ok(p > 50, `melodia nel piano ${p}`);
+  assert.ok(Math.abs((p - pLow) - (f - fLow)) < 1.5, `distacco ${p - pLow} nel piano, ${f - fLow} nel forte`);
+});
+
+test('legato: le note lente si sovrappongono, nei passi veloci il tasto si lascia prima della successiva', () => {
+  const over = (d) => {   // scala a intervalli di d secondi, in battute di otto note
+    const s = finalize(Array.from({ length: 64 }, (_, i) => ({ k: 72 + [0, 2, 4, 5, 7, 5, 4, 2][i % 8], v: 64, start: i * d, end: i * d + d, tr: 0 })), [], [{ id: 0, name: 'R' }]);
+    s.grid = gridOf(Array.from({ length: 8 }, (_, i) => ({ q: i * 4, len: 4, num: 4, den: 4, no: i + 1 })), q => q * d * 2);
+    assert.equal(express(s, 1, false), true);
+    const l = s.notes.slice(1).map((n, i) => s.notes[i].end - n.start).sort((a, b) => a - b);
+    return 1000 * l[l.length >> 1];
+  };
+  assert.ok(Math.abs(over(0.1) + 10) < 1, `veloce ${over(0.1)} ms`);
+  assert.ok(Math.abs(over(0.5) - 30) < 1, `lento ${over(0.5)} ms`);
+});

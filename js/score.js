@@ -2,7 +2,7 @@
 // Lo spazio orizzontale è proporzionale al tempo. Le note attive prendono il colore della loro traccia.
 // Clic = va lì; trascinamento e rotella scorrono la pagina, che dopo poco torna a seguire la musica.
 import { beatAt, beatLen } from './beats.js?v=1';
-import { toPlayed } from './express.js?v=2';
+import { toPlayed } from './express.js?v=3';
 
 const LETTER = { 0: 0, 2: 1, 4: 2, 5: 3, 7: 4, 9: 5, 11: 6 };
 const diatonic = (k) => (Math.floor(k / 12) - 1) * 7 + LETTER[k % 12];   // solo tasti bianchi; C4 (MIDI 60) = 28
