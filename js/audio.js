@@ -261,6 +261,9 @@ const SMP_BR = [
 const SMP_TUNE = [0, 2, 0, 0, 0, -2, 0, -2, 0, 0, -2, -1, 0, -1, -1, 0, 0, 0, 0, 1, 0, 0, 0, -1, 0, 0, -1, 0, 1, 1, 0, 1, 1, 0, 1, -2, 0, -1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0, 1, -1, 0, 2, 0, 0, 2, 0, 0, 2, -1, 0, 1, 0, 0, 2, -2, 0, 4, -2, 0, 1, -4, 0, 1, -4, 0];
 const SMP_KDB = [0, 0.07, -0.09, 0, 0.11, -0.06, 0, 0.1, -0.04, 0, 0.03, -0.04, 0, 0.1, -0.19, 0, 0.2, -0.14, 0, 0.17, -0.13, 0, 0.14, -0.12, 0, 0.11, -0.12, 0, 0.12, -0.15, 0, 0.14, -0.14, 0, 0.14, -0.14, 0, 0.1, -0.19, 0, 0.2, -0.2, 0, 0.21, -0.18, 0, 0.14, -0.21, 0, 0.21, -0.18, 0, 0.15, -0.13, 0, 0.06, -0.09, 0, 0.01, 0.04, 0, -0.11, 0.09, 0, -0.23, 0.17, 0, -0.29, 0.28, 0, -0.4, 0.39, 0, -0.42, 0.42, 0, -0.43, 0.41, 0, -0.46, 0.46, 0, -0.47, 0.43, 0, -0.54, 0.51, 0];
 const SMP_FC = [1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1500, 1760, 2093, 2489, 2960, 3520, 4186, 4978, 5920, 7040, 8000, 8000, 8000, 8000, 8000];
+// Registrazioni con i due microfoni quasi in controfase: in mono (telefoni) perdevano da 4 a 9 dB. Il canale destro si capovolge
+// al caricamento (campione e coda): stesso livello in stereo, da 0,7 a 2,3 dB di perdita in mono, come le altre note.
+const SMP_FLIP = new Set([54, 57, 69, 72, 93, 99]);
 // Si suona appena c'è il primo strato (medio, ~7 MB su 60); gli altri arrivano in sottofondo, dal più utile, e finché ne
 // manca uno il worklet usa il più vicino già caricato. Indici in SMP_LAYERS.
 const SMP_ORDER = [4, 6, 2, 5, 3, 7, 1, 0];
@@ -281,8 +284,8 @@ const layerRaw = (l) => smpRaw[l] ??= SMP_KEYS.map(c => {
 // uno alla volta: la decodifica in float32 è pesante, si tiene solo l'int16
 async function layerPcm(ctx, l, count) {
   const out = [];
-  for (const p of layerRaw(l)) {
-    out.push(toInt16(await ctx.decodeAudioData((await p).slice(0))));
+  for (const [i, p] of layerRaw(l).entries()) {
+    out.push(toInt16(await ctx.decodeAudioData((await p).slice(0)), SMP_FLIP.has(SMP_KEYS[i])));
     if (count) smpProgress.done++;
   }
   return out;
@@ -299,9 +302,9 @@ async function sampleData(ctx) {
   smpProgress.total = 0;
   return n ? S : null;
 }
-function toInt16(b) {
-  const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L, o = new Int16Array(L.length * 2);
-  for (let i = 0; i < L.length; i++) { o[2 * i] = Math.max(-32767, Math.min(32767, L[i] * 32767)); o[2 * i + 1] = Math.max(-32767, Math.min(32767, R[i] * 32767)); }
+function toInt16(b, flip) {
+  const L = b.getChannelData(0), R = b.numberOfChannels > 1 ? b.getChannelData(1) : L, o = new Int16Array(L.length * 2), g = flip ? -32767 : 32767;
+  for (let i = 0; i < L.length; i++) { o[2 * i] = Math.max(-32767, Math.min(32767, L[i] * 32767)); o[2 * i + 1] = Math.max(-32767, Math.min(32767, R[i] * g)); }
   return o;
 }
 // Code delle note fino a Fa#4 (<nota>v<strato>t.flac): da 7,2 s allo spegnimento, a un quarto della frequenza perché
@@ -313,10 +316,10 @@ async function tailData() {
   if ((navigator.deviceMemory ?? 8) < 4) return null;   // telefoni con poca memoria: le note finiscono a 8 s
   tailRaw = tailRaw || await Promise.all(SMP_KEYS.slice(0, TAIL_NOTES).flatMap(c => SMP_LAYERS.map(l => smpFetch(`${c}v${l}t`))));
   const ctxs = {}, out = [];
-  for (const raw of tailRaw) {
+  for (const [i, raw] of tailRaw.entries()) {
     const h = new Uint8Array(raw, 18, 3), r = h[0] << 12 | h[1] << 4 | h[2] >> 4;
     ctxs[r] = ctxs[r] || new OfflineAudioContext(2, 1, r);
-    out.push({ d: toInt16(await ctxs[r].decodeAudioData(raw.slice(0))), r });
+    out.push({ d: toInt16(await ctxs[r].decodeAudioData(raw.slice(0)), SMP_FLIP.has(SMP_KEYS[i / SMP_LAYERS.length | 0])), r });
   }
   return SMP_KEYS.slice(0, TAIL_NOTES).map((_, i) => out.slice(i * SMP_LAYERS.length, (i + 1) * SMP_LAYERS.length));
 }
